@@ -7,15 +7,9 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import type { OrderedExcalidrawElement as Shape } from "@excalidraw/excalidraw/element/types";
 import { allowedTypes, type Board, type Brief, type Peer } from "./shared";
-import { boardId } from "./api";
+import { boardId, boardApi } from "./api";
 type Info = { board: Board; brief: Brief; peer: Peer };
-function newer(e: Shape, old?: Shape) {
-  return (
-    !old ||
-    e.version > old.version ||
-    (e.version === old.version && e.versionNonce < old.versionNonce)
-  );
-}
+import { SceneSync } from "./sync";
 export function useRoom(editor: ExcalidrawImperativeAPI | null) {
   const [info, setInfo] = useState<Info>(),
     [peers, setPeers] = useState<Peer[]>([]),
@@ -26,9 +20,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
     useState<(p: { pointer: { x: number; y: number } }) => void>();
   useEffect(() => {
     if (!editor) return;
-    const remote = new Map<string, Shape>(),
-      dirty = new Map<string, Shape>(),
-      pending = new Map<string, Shape>();
+    const sync = new SceneSync();
     const cursors = new Map<SocketId, Collaborator>();
     let self: string,
       socket: WebSocket,
@@ -38,37 +30,44 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
       attempts = 0,
       timer = 0,
       lastPointer = 0,
-      first = true,
-      inflight = 0;
+      first = true;
     function update() {
-      const elements = [...remote.values()].sort((a, b) =>
-        a.index < b.index
-          ? -1
-          : a.index > b.index
-            ? 1
-            : a.id.localeCompare(b.id),
-      );
       editor!.updateScene({
-        // The editor can mutate a shape in place during a gesture. Keep the version baseline independent.
-        elements: structuredClone(elements),
+        elements: sync.elements,
         captureUpdate: CaptureUpdateAction.NEVER,
       });
     }
-    function flush() {
-      if (!active || !editable || socket.readyState !== 1 || !dirty.size)
-        return;
-      const elements = [...dirty.values()];
-      for (const e of elements) pending.set(e.id, e);
-      dirty.clear();
-      socket.send(JSON.stringify({ type: "patch", elements }));
-      inflight++;
-      setStatus("Saving…");
+    function report() {
+      if (active) setStatus(sync.saving ? "Saving…" : "Live");
     }
+    function pause(reason: string) {
+      active = false;
+      setStatus("Unsaved");
+      setWarning(reason + " Export your drawing before reloading.");
+    }
+    function flush() {
+      if (!active || !editable || socket.readyState !== 1 || !sync.saving)
+        return;
+      try {
+        sync.flush((data) => socket.send(data));
+      } catch (e) {
+        pause((e as Error).message);
+        socket.close(4008, "Unable to sync");
+      }
+    }
+    // Refresh through a verified HTTP session before the room lease expires.
+    // Sleeping tabs still use the ordinary 4001 reconnect path.
+    const renewal = window.setInterval(() => {
+      if (!active) return;
+      const current = socket;
+      boardApi("renew", { peer: self }).catch(() => {
+        if (current.readyState === 1) current.close(4001, "Renew session");
+      });
+    }, 240000);
     const interval = window.setInterval(flush, 80);
     const unsubscribe = editor.onChange((elements) => {
       if (!editable || !active) return;
       for (const e of elements as Shape[]) {
-        if (!newer(e, remote.get(e.id))) continue;
         if (!allowedTypes.includes(e.type) || e.link) {
           setWarning(
             "Images, links and embeds are local only. Remove them before sharing.",
@@ -76,11 +75,9 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
           continue;
         }
         if (!e.index) continue;
-        const copy = structuredClone(e);
-        remote.set(e.id, copy);
-        dirty.set(e.id, copy);
-        setStatus("Saving…");
+        sync.local(e);
       }
+      report();
     });
     function pointer({ pointer }: { pointer: { x: number; y: number } }) {
       if (active && socket.readyState === 1 && Date.now() - lastPointer > 65) {
@@ -100,45 +97,24 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
           "/live",
       );
       socket.onmessage = (event) => {
+        if (disposed) return;
         const msg = JSON.parse(event.data);
         if (msg.type === "init") {
           self = msg.peer.id;
           editable = msg.peer.role !== "viewer";
           setInfo({ board: msg.board, peer: msg.peer, brief: msg.brief });
-          remote.clear();
-          for (const e of restoreElements(msg.elements, null))
-            remote.set(e.id, e);
-          if (editable) {
-            for (const e of [...pending.values(), ...dirty.values()])
-              if (newer(e, remote.get(e.id))) {
-                dirty.set(e.id, e);
-                remote.set(e.id, e);
-              }
-          } else dirty.clear();
-          pending.clear();
-          inflight = 0;
+          sync.initialize(restoreElements(msg.elements, null), editable);
           attempts = 0;
           update();
           if (first && msg.elements.length)
             editor!.scrollToContent(undefined, { fitToContent: true });
           first = false;
           active = true;
-          setStatus("Live");
+          report();
           flush();
         } else if (msg.type === "patch" || msg.type === "ack") {
-          if (msg.type === "ack" && --inflight === 0) {
-            pending.clear();
-            if (!dirty.size) setStatus("Live");
-          }
-          let changed = false;
-          for (const e of msg.elements as Shape[]) {
-            if (newer(e, remote.get(e.id))) {
-              remote.set(e.id, e);
-              dirty.delete(e.id);
-              changed = true;
-            }
-          }
-          if (changed) update();
+          if (sync.receive(msg.elements, msg.type === "ack")) update();
+          report();
         } else if (msg.type === "brief")
           setInfo((prev) => prev && { ...prev, brief: msg.brief });
         else if (msg.type === "peers") {
@@ -164,9 +140,13 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
         active = false;
         if (disposed) return;
         if (event.code === 4008) {
-          setFailure(
-            "The board exceeded a drawing or message limit. Your last edit may be unsaved.",
+          pause(
+            "The last edit could not sync due to a board or drawing limit.",
           );
+          return;
+        }
+        if (event.code !== 4003 && attempts >= 5 && sync.saving) {
+          pause("Connection lost.");
           return;
         }
         if (event.code === 4003 || ++attempts > 5) {
@@ -184,7 +164,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
     }
     connect();
     const protect = (e: BeforeUnloadEvent) => {
-      if (inflight || dirty.size) {
+      if (sync.saving) {
         flush();
         e.preventDefault();
         e.returnValue = true;
@@ -194,6 +174,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
     return () => {
       disposed = true;
       clearInterval(interval);
+      clearInterval(renewal);
       clearTimeout(timer);
       unsubscribe();
       socket.close();

@@ -1,3 +1,4 @@
+import { boardIdPattern, type RoomAction } from "./shared";
 import type { Board, Person, Snapshot, User } from "./shared";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 type Results = {
@@ -8,6 +9,7 @@ type Results = {
   "auth/sign-out": unknown;
 };
 type RoomResults = {
+  member: { member: boolean };
   people: { people: Person[]; shots: Snapshot[] };
   invite: { secret: string };
   download: ExcalidrawElement[];
@@ -40,10 +42,9 @@ export function api<K extends keyof Results>(
 export function api(path: string, body?: object) {
   return request(path, body);
 }
-export const boardId = location.pathname.match(
-  /^\/board\/([a-f0-9-]{36})$/,
-)?.[1];
-export const boardApi = <K extends string>(path: K, body?: object) =>
+const id = location.pathname.match(/^\/board\/([^/]+)$/)?.[1];
+export const boardId = id && boardIdPattern.test(id) ? id : undefined;
+export const boardApi = <K extends RoomAction>(path: K, body?: object) =>
   request<K extends keyof RoomResults ? RoomResults[K] : { ok: boolean }>(
     "boards/" + boardId + "/" + path,
     body,

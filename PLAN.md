@@ -37,3 +37,11 @@ npx wrangler deploy
 - Each room is capped at 32 grants including the host, 12 snapshots, 2,000 elements including deletion records and 1.5 MB of serialized scene data. Patches are limited to 400,000 characters. Large drawings and offline work are outside this pilot.
 - The client batches changes by element. Higher versions win, with a nonce tie break. Simultaneous changes to one shape can overwrite each other. Wait for **Live** before closing a tab. Pending edits are held in memory. Snapshots are downloadable drawings, without in-app restore.
 - Images, embeds and links are excluded from synchronization. The default shape tools cover drawing and architecture diagrams. Validate resource limits and harden incoming element schema checks further before allowing untrusted public registration.
+
+## Review changes
+
+Production email sign-in accepts approved hosts, existing members on a board URL, or invitees using an unexpired fragment and matching address. The loopback demo allows arbitrary local test accounts. Do not expose it through a tunnel. A returning member may reopen the original link. Membership grants access independently of the consumed invitation.
+
+The client renews its five-minute connection lease every four minutes through an authenticated request. If renewal lapses, reconnect checks the session again. Sign-out in a different tab can leave an existing socket active until its lease expires. Removing a guest and ending the interview disconnect guests directly.
+
+A room validates drawing fields, retains only the supported properties, and updates a cached scene after each SQLite transaction. Patches are split at element boundaries. A single oversized edit or full room pauses synchronization and leaves the canvas available for export. Wait for the saving indicator to clear before leaving. On small screens a missing status indicator means the connection is live.

@@ -246,14 +246,17 @@ export default function Room() {
     useRoom(editor);
   const brief = info?.brief,
     host = info?.peer.role === "host",
-    locked = !info || info.peer.role === "viewer" || status === "Reconnecting…";
+    locked =
+      !info ||
+      info.peer.role === "viewer" ||
+      (status !== "Live" && status !== "Saving…");
   useEffect(() => {
     if (host)
       boardApi("people")
         .then((d) => setShots(d.shots))
         .catch((e) => setWarning(e.message));
   }, [host]);
-  async function action(name: string, data = {}) {
+  async function action(name: "timer" | "check" | "snapshot", data = {}) {
     try {
       await boardApi(name, data);
       if (name === "snapshot") setShots((await boardApi("people")).shots);
@@ -363,7 +366,9 @@ export default function Room() {
         <strong className="title">
           {info?.board.title || "Opening board…"}
         </strong>
-        <span className="status">{status}</span>
+        <span className="status" data-state={status} role="status">
+          {status}
+        </span>
         <div className="grow" />
         {brief && (
           <Timer brief={brief} host={host} toggle={() => action("timer")} />

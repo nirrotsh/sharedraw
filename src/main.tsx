@@ -43,11 +43,18 @@ function Login({ local, refresh }: { local: boolean; refresh: () => void }) {
         const data = await api("auth/email-otp/send-verification-otp", {
           email,
           type: "sign-in",
+          boardId,
+          invite,
         });
         setSent(true);
         setHint(data.code ?? "");
       } else {
-        await api("auth/sign-in/email-otp", { email, otp: code });
+        await api("auth/sign-in/email-otp", {
+          email,
+          otp: code,
+          boardId,
+          invite,
+        });
         refresh();
       }
     } catch (e) {
@@ -162,7 +169,7 @@ function Login({ local, refresh }: { local: boolean; refresh: () => void }) {
               ? "Enter the six-digit code for " + email
               : boardId
                 ? "Use the email your interviewer invited."
-                : "We’ll send a sign-in code to your email."}
+                : "Interviewers can sign in here. Guests should open their board link."}
           </p>
           {sent ? (
             <>
@@ -350,6 +357,7 @@ function App() {
       local: boolean;
     }>(),
     [error, setError] = useState(""),
+    [joining, setJoining] = useState(false),
     [joined, setJoined] = useState(!invite);
   function refresh() {
     api("me")
@@ -377,15 +385,25 @@ function App() {
           {error && <p role="alert">{error}</p>}
           <button
             className="primary"
-            onClick={() =>
-              boardApi("join", { secret: invite })
-                .then(() => setJoined(true))
-                .catch((e) => setError(e.message))
-            }
+            disabled={joining}
+            onClick={async () => {
+              setJoining(true);
+              try {
+                const { member } = await boardApi("member", {});
+                if (!member) await boardApi("join", { secret: invite });
+                setJoined(true);
+              } catch (e) {
+                setError((e as Error).message);
+              } finally {
+                setJoining(false);
+              }
+            }}
           >
             Join board
           </button>
-          <button onClick={logout}>Switch account</button>
+          <button disabled={joining} onClick={logout}>
+            Switch account
+          </button>
         </section>
       </div>
     );

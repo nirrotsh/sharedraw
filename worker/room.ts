@@ -1,30 +1,19 @@
+import { PATCH_LIMIT } from "../src/sync";
+import { Scene } from "./scene";
 import { DurableObject } from "cloudflare:workers";
-import { type Env, failure } from "./index";
+import type { Env } from "./index";
+import { failure } from "./http";
 import {
   type Board,
   type Brief,
   type Role,
   type Peer,
   type Person,
-  allowedTypes,
   day,
 } from "../src/shared";
 type Actor = { id: string; email: string; until: number };
 type Connection = { user: string; peer: Peer; until: number };
-type Shape = {
-  id: string;
-  type: string;
-  version: number;
-  versionNonce: number;
-  index: string;
-  link: null;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  text?: string;
-  points?: number[][];
-};
+import { type Shape, parsePatch } from "./shapes";
 type Grant = {
   email: string;
   role: Role;
@@ -40,26 +29,6 @@ const hash = async (s: string) =>
     ),
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
-const valid = (e: Shape) =>
-  e &&
-  allowedTypes.includes(e.type) &&
-  typeof e.id === "string" &&
-  /^[\w-]{1,100}$/.test(e.id) &&
-  typeof e.index === "string" &&
-  /^[a-zA-Z][a-zA-Z0-9]{1,127}$/.test(e.index) &&
-  Number.isSafeInteger(e.version) &&
-  e.version > 0 &&
-  Number.isSafeInteger(e.versionNonce) &&
-  !e.link &&
-  [e.x, e.y, e.width, e.height].every(
-    (n) => Number.isFinite(n) && Math.abs(n) < 1e7,
-  ) &&
-  (e.type !== "text" || typeof e.text === "string") &&
-  (!["arrow", "line", "freedraw"].includes(e.type) ||
-    (Array.isArray(e.points) &&
-      e.points.every(
-        (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite),
-      )));
 const attachment = (ws: WebSocket): Connection => ws.deserializeAttachment();
 export class Room extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
@@ -79,18 +48,14 @@ export class Room extends DurableObject<Env> {
   private save(s: State) {
     this.sql.exec("INSERT OR REPLACE INTO meta VALUES(1,?)", JSON.stringify(s));
   }
-  private elements() {
-    return this.sql
-      .exec<{ value: string }>("SELECT value FROM shapes")
-      .toArray()
-      .map((row) => JSON.parse(row.value) as Shape)
-      .sort((a, b) =>
-        a.index < b.index
-          ? -1
-          : a.index > b.index
-            ? 1
-            : a.id.localeCompare(b.id),
-      );
+  private cache?: Scene;
+  private get scene() {
+    return (this.cache ??= new Scene(
+      this.sql
+        .exec<{ value: string }>("SELECT value FROM shapes")
+        .toArray()
+        .map((row) => JSON.parse(row.value) as Shape),
+    ));
   }
   async initialize(
     board: Board,
@@ -118,7 +83,12 @@ export class Room extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets())
       if (ws !== skip && ws.readyState === 1) {
         if (attachment(ws).until <= Date.now()) ws.close(4001, "Renew session");
-        else ws.send(json);
+        else
+          try {
+            ws.send(json);
+          } catch {
+            this.closePeer(ws);
+          }
       }
   }
   private presence() {
@@ -133,6 +103,21 @@ export class Room extends DurableObject<Env> {
   private disconnect(user: string, code: number) {
     for (const ws of this.ctx.getWebSockets())
       if (attachment(ws).user === user) ws.close(code, "Access changed");
+  }
+  async maySignIn(email: string, secret: string) {
+    const digest = secret ? await hash(secret) : null;
+    const s = this.state(),
+      now = Date.now();
+    return (
+      !!s &&
+      s.board.expires > now &&
+      s.grants.some(
+        (g) =>
+          g.email === email &&
+          (!!g.user ||
+            (!s.brief.closed && g.digest === digest && (g.expires ?? 0) > now)),
+      )
+    );
   }
   async fetch(req: Request) {
     const actor: Actor = JSON.parse(req.headers.get("X-Actor")!);
@@ -153,143 +138,202 @@ export class Room extends DurableObject<Env> {
       return failure("Board unavailable or expired.", 404);
     const { grants, brief } = s;
     const me = grants.find((g) => g.user === actor.id);
-    if (action === "join") {
-      const invite = grants.find(
-        (g) =>
-          g.digest === digest &&
-          g.email === actor.email &&
-          (g.expires ?? 0) > now,
-      );
-      if (!invite || brief.closed)
-        return failure(
-          "This invitation has expired, was used, or belongs to a different email.",
-          403,
+    if (action === "member") return Response.json({ member: !!me });
+    if (action === "join") return this.join(s, actor, digest, now);
+    if (!me) return failure("You no longer have access.", 403);
+    if (action === "live") return this.openRoom(s, actor, me.role, now);
+    if (action === "renew") {
+      const socket = this.ctx.getWebSockets().find((ws) => {
+        const c = attachment(ws);
+        return (
+          c.user === actor.id &&
+          c.peer.id === body.peer &&
+          c.peer.role === me.role &&
+          c.until > now &&
+          ws.readyState === 1
         );
-      Object.assign(invite, {
-        user: actor.id,
-        digest: undefined,
-        expires: undefined,
       });
-      this.save(s);
+      if (!socket) return failure("Connection expired.", 403);
+      socket.serializeAttachment({
+        ...attachment(socket),
+        until: Math.min(now + 5 * 60000, actor.until),
+      });
       return Response.json({ ok: true });
     }
-    if (!me) return failure("You no longer have access.", 403);
-    if (action === "live") {
-      const [client, ws] = Object.values(new WebSocketPair());
-      const peer = {
-        id: crypto.randomUUID(),
-        name: actor.email.split("@")[0],
-        role: me.role,
-      };
-      const until = Math.min(actor.until, now + 5 * 60_000);
-      ws.serializeAttachment({ user: actor.id, peer, until });
-      this.ctx.acceptWebSocket(ws);
-      ws.send(
-        JSON.stringify({
-          type: "init",
-          peer,
-          board: s.board,
-          brief,
-          elements: this.elements(),
-        }),
-      );
-      this.presence();
-      const alarm = await this.ctx.storage.getAlarm();
-      if (!alarm || alarm > until) await this.ctx.storage.setAlarm(until);
-      return new Response(null, { status: 101, webSocket: client });
+    if (action === "check" && me.role !== "viewer") {
+      const { index, done } = body;
+      if (
+        typeof index !== "number" ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= brief.tasks.length ||
+        typeof done !== "boolean"
+      )
+        return failure("Invalid checklist update.");
+      brief.checked[index] = done;
+      return this.publishBrief(s);
     }
-    if (
-      action === "check" &&
-      me.role !== "viewer" &&
-      typeof body.index === "number" &&
-      Number.isInteger(body.index) &&
-      body.index >= 0 &&
-      body.index < brief.tasks.length
-    ) {
-      brief.checked[body.index] = body.done === true;
-    } else {
-      if (me.role !== "host") return failure("Host access required.", 403);
-      if (action === "people") {
-        const people: Person[] = grants
-          .filter((g) => g.user || (g.expires ?? 0) > now)
-          .map((g) => ({ email: g.email, role: g.role, pending: !g.user }));
-        return Response.json({
-          people,
-          shots: this.sql
-            .exec("SELECT id,time FROM shots ORDER BY time DESC")
-            .toArray(),
-        });
-      }
-      const email = String(body.email ?? "")
-          .trim()
-          .toLowerCase(),
-        role = body.role;
-      const target = grants.find((g) => g.email === email);
-      if (action === "invite") {
-        if (
-          brief.closed ||
-          target?.user ||
-          !/^\S+@\S+\.\S+$/.test(email) ||
-          email.length > 254 ||
-          (role !== "viewer" && role !== "editor")
-        )
-          return failure("Check the address and existing access.");
-        s.grants = grants.filter(
-          (g) => g.email !== email && (g.user || (g.expires ?? 0) > now),
-        );
-        if (s.grants.length >= 32) return failure("Room is full.");
-        s.grants.push({ email, role, digest, expires: now + day });
-        this.save(s);
-        return Response.json({ secret });
-      } else if (action === "access" && target && target !== me) {
-        if (role === "remove") s.grants = grants.filter((g) => g !== target);
-        else if (role === "editor" || role === "viewer") target.role = role;
-        else return failure("Unknown role");
-        this.save(s);
-        if (target.user)
-          this.disconnect(target.user, role === "remove" ? 4003 : 4001);
-        return Response.json({ ok: true });
-      } else if (action === "end") {
+    if (me.role !== "host") return failure("Host access required.", 403);
+    switch (action) {
+      case "people":
+        return this.directory(grants, now);
+      case "invite":
+      case "access":
+        return this.manageAccess(s, me, action, body, now, digest, secret);
+      case "snapshot":
+      case "download":
+        return this.snapshot(action, body);
+      case "end":
         s.grants = [me];
         brief.closed = true;
         for (const g of grants)
           if (g !== me && g.user) this.disconnect(g.user, 4003);
-      } else if (action === "timer" && !brief.closed) {
-        if (brief.started) {
-          brief.elapsed += now - brief.started;
-          brief.started = null;
-        } else brief.started = now;
-      } else if (action === "snapshot") {
-        if (this.sql.exec("SELECT id FROM shots").toArray().length >= 12)
-          return failure("Snapshot limit reached.");
-        this.sql.exec(
-          "INSERT INTO shots VALUES(?,?,?)",
-          crypto.randomUUID(),
-          now,
-          JSON.stringify(this.elements()),
-        );
-        return Response.json({ ok: true });
-      } else if (action === "download") {
-        const row = this.sql
-          .exec<{ value: string }>(
-            "SELECT value FROM shots WHERE id=?",
-            String(body.id),
-          )
-          .toArray()[0];
-        return row
-          ? new Response(row.value, {
-              headers: { "Content-Type": "application/json" },
-            })
-          : failure("Snapshot unavailable.");
-      } else return failure("Unknown action");
+        break;
+      case "timer":
+        if (brief.closed) return failure("Interview ended.");
+        break;
+      default:
+        return failure("Unknown action");
     }
-    if (brief.closed && brief.started) {
+    if (brief.started) {
       brief.elapsed += now - brief.started;
       brief.started = null;
-    }
+    } else if (!brief.closed) brief.started = now;
+    return this.publishBrief(s);
+  }
+  private publishBrief(s: State) {
     this.save(s);
-    this.broadcast({ type: "brief", brief });
+    this.broadcast({ type: "brief", brief: s.brief });
     return Response.json({ ok: true });
+  }
+  private join(s: State, actor: Actor, digest: string, now: number) {
+    const { grants, brief } = s;
+    const invite = grants.find(
+      (g) =>
+        g.digest === digest &&
+        g.email === actor.email &&
+        (g.expires ?? 0) > now,
+    );
+    if (!invite || brief.closed)
+      return failure(
+        "This invitation has expired, was used, or belongs to a different email.",
+        403,
+      );
+    Object.assign(invite, {
+      user: actor.id,
+      digest: undefined,
+      expires: undefined,
+    });
+    this.save(s);
+    return Response.json({ ok: true });
+  }
+  private async openRoom(s: State, actor: Actor, role: Role, now: number) {
+    const [client, ws] = Object.values(new WebSocketPair());
+    const peer = {
+      id: crypto.randomUUID(),
+      name: actor.email.split("@")[0],
+      role,
+    };
+    const until = Math.min(actor.until, now + 5 * 60_000);
+    ws.serializeAttachment({ user: actor.id, peer, until });
+    this.ctx.acceptWebSocket(ws);
+    ws.send(
+      JSON.stringify({
+        type: "init",
+        peer,
+        board: s.board,
+        brief: s.brief,
+        elements: this.scene.ordered(),
+      }),
+    );
+    this.presence();
+    const alarm = await this.ctx.storage.getAlarm();
+    if (!alarm || alarm > until) await this.ctx.storage.setAlarm(until);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  private directory(grants: Grant[], now: number) {
+    const people: Person[] = grants
+      .filter((g) => g.user || (g.expires ?? 0) > now)
+      .map((g) => ({ email: g.email, role: g.role, pending: !g.user }));
+    return Response.json({
+      people,
+      shots: this.sql
+        .exec("SELECT id,time FROM shots ORDER BY time DESC")
+        .toArray(),
+    });
+  }
+  private manageAccess(
+    s: State,
+    me: Grant,
+    action: "invite" | "access",
+    body: Record<string, unknown>,
+    now: number,
+    digest: string,
+    secret: string,
+  ) {
+    const { grants, brief } = s;
+    const email = String(body.email ?? "")
+        .trim()
+        .toLowerCase(),
+      role = body.role;
+    const target = grants.find((g) => g.email === email);
+    if (action === "invite") {
+      if (
+        brief.closed ||
+        target?.user ||
+        !/^\S+@\S+\.\S+$/.test(email) ||
+        email.length > 254 ||
+        (role !== "viewer" && role !== "editor")
+      )
+        return failure("Check the address and existing access.");
+      s.grants = grants.filter(
+        (g) => g.email !== email && (g.user || (g.expires ?? 0) > now),
+      );
+      if (s.grants.length >= 32) return failure("Room is full.");
+      s.grants.push({ email, role, digest, expires: now + day });
+      this.save(s);
+      return Response.json({ secret });
+    } else if (action === "access" && target && target !== me) {
+      if (role === "remove") s.grants = grants.filter((g) => g !== target);
+      else if (role === "editor" || role === "viewer") target.role = role;
+      else return failure("Unknown role");
+      this.save(s);
+      if (target.user)
+        this.disconnect(target.user, role === "remove" ? 4003 : 4001);
+      return Response.json({ ok: true });
+    }
+    return failure("Unknown recipient.");
+  }
+  private snapshot(
+    action: "snapshot" | "download",
+    body: Record<string, unknown>,
+  ) {
+    if (action === "snapshot") {
+      if (this.sql.exec("SELECT id FROM shots").toArray().length >= 12)
+        return failure("Snapshot limit reached.");
+      const elements = this.scene.ordered().filter((e) => !e.isDeleted);
+      if (!elements.length)
+        return failure("Add a drawing before saving a snapshot.");
+      this.sql.exec(
+        "INSERT INTO shots VALUES(?,?,?)",
+        crypto.randomUUID(),
+        Date.now(),
+        JSON.stringify(elements),
+      );
+      return Response.json({ ok: true });
+    } else {
+      const row = this.sql
+        .exec<{ value: string }>(
+          "SELECT value FROM shots WHERE id=?",
+          String(body.id),
+        )
+        .toArray()[0];
+      return row
+        ? new Response(row.value, {
+            headers: { "Content-Type": "application/json" },
+          })
+        : failure("Snapshot unavailable.");
+    }
   }
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const now = Date.now(),
@@ -306,7 +350,11 @@ export class Room extends DurableObject<Env> {
       rate = { second, count: 0 };
       this.rates.set(ws, rate);
     }
-    if (++rate.count > 80 || typeof raw !== "string" || raw.length > 400000)
+    if (
+      ++rate.count > 80 ||
+      typeof raw !== "string" ||
+      raw.length > PATCH_LIMIT
+    )
       return ws.close(4008, "Limit exceeded");
     let msg;
     try {
@@ -326,42 +374,20 @@ export class Room extends DurableObject<Env> {
       return;
     }
     if (grant.role === "viewer") return ws.close(4003, "Read only");
-    if (
-      msg?.type !== "patch" ||
-      !Array.isArray(msg.elements) ||
-      !msg.elements.every(valid)
-    )
-      return ws.close(4008, "Unsupported drawing");
-    const edits: Shape[] = msg.elements;
-    const all = new Map(this.elements().map((e) => [e.id, e]));
-    const changed: Shape[] = [],
-      conflicts: Shape[] = [];
-    // Match Excalidraw's tie break. Keep tombstones so late packets cannot restore deleted shapes.
-    for (const e of edits) {
-      const old = all.get(e.id);
-      if (
-        !old ||
-        e.version > old.version ||
-        (e.version === old.version && e.versionNonce < old.versionNonce)
-      ) {
-        changed.push(e);
-        all.set(e.id, e);
-      } else conflicts.push(old);
-    }
-    if (
-      all.size > 2000 ||
-      new TextEncoder().encode(JSON.stringify([...all.values()])).length >
-        1_500_000
-    )
-      return ws.close(4008, "Board full");
-    this.ctx.storage.transactionSync(() => {
-      for (const e of changed)
-        this.sql.exec(
-          "INSERT OR REPLACE INTO shapes VALUES(?,?)",
-          e.id,
-          JSON.stringify(e),
-        );
+    const edits = msg?.type === "patch" ? parsePatch(msg.elements) : null;
+    if (!edits) return ws.close(4008, "Unsupported drawing");
+    const result = this.scene.apply(edits, (writes) => {
+      this.ctx.storage.transactionSync(() => {
+        for (const { element, json } of writes)
+          this.sql.exec(
+            "INSERT OR REPLACE INTO shapes VALUES(?,?)",
+            element.id,
+            json,
+          );
+      });
     });
+    if (!result) return ws.close(4008, "Board full");
+    const { changed, conflicts } = result;
     if (changed.length)
       this.broadcast({ type: "patch", elements: changed }, ws);
     ws.send(JSON.stringify({ type: "ack", elements: conflicts }));
@@ -370,8 +396,16 @@ export class Room extends DurableObject<Env> {
     ws.close();
     this.presence();
   }
+  private closePeer(ws: WebSocket) {
+    try {
+      ws.close(1011, "Connection error");
+    } catch {
+      /* The transport is already gone. */
+    }
+  }
   webSocketError(ws: WebSocket) {
-    ws.close(1011, "Connection error");
+    this.closePeer(ws);
+    this.presence();
   }
   async alarm() {
     const s = this.state();
@@ -381,6 +415,7 @@ export class Room extends DurableObject<Env> {
       await this.env.DB.prepare("DELETE FROM boards WHERE id=?")
         .bind(s.board.id)
         .run();
+      this.cache = undefined;
       await this.ctx.storage.deleteAll();
       return;
     }

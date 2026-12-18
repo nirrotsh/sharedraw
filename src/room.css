@@ -212,3 +212,21 @@ dialog input {
     padding: 6px;
   }
 }
+.status:not([data-state="Live"]) {
+  color: #934411;
+}
+.status:not([data-state="Live"]):before {
+  background: currentColor;
+}
+@media (max-width: 900px) {
+  .status:not([data-state="Live"]) {
+    display: block;
+    position: absolute;
+    top: 67px;
+    left: 12px;
+    background: #fff5d6;
+    padding: 4px 9px;
+    border-radius: 6px;
+    z-index: 30;
+  }
+}

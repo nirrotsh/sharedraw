@@ -170,6 +170,10 @@ test("a verified guest cannot create boards, reuse invitations or manage access"
     await post(request, "boards", { title: "Access test" })
   ).json();
   const path = "boards/" + id + "/";
+  expect((await post(request, path + "snapshot")).status()).toBe(400);
+  expect(
+    (await (await request.get(root + "/api/" + path + "people")).json()).shots,
+  ).toHaveLength(0);
   const { secret } = await (
     await post(request, path + "invite", {
       email: "dev@example.com",
@@ -183,7 +187,16 @@ test("a verified guest cannot create boards, reuse invitations or manage access"
     [1, 2].map(() => post(guest.request, path + "join", { secret })),
   );
   expect(attempts.map((r) => r.status()).sort()).toEqual([200, 403]);
-  for (const op of ["invite", "access", "end", "check", "snapshot", "timer"]) {
+  for (const op of [
+    "invite",
+    "access",
+    "end",
+    "check",
+    "snapshot",
+    "timer",
+    "download",
+    "renew",
+  ]) {
     expect(
       (
         await post(guest.request, path + op, { index: 0, role: "editor" })
