@@ -1,0 +1,527 @@
+import {
+  useEffect,
+  useState,
+  useRef,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import {
+  CaptureUpdateAction,
+  convertToExcalidrawElements,
+  Excalidraw,
+  exportToBlob,
+  exportToSvg,
+} from "@excalidraw/excalidraw";
+import "@excalidraw/excalidraw/index.css";
+import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import {
+  PanelRight,
+  UserPlus,
+  Pause,
+  Play,
+  Clock3,
+  X,
+  Check,
+  Copy,
+  Camera,
+  Download,
+  Database,
+  Server,
+  Network,
+  Layers,
+  Trash2,
+  ChevronLeft,
+  FileText,
+} from "lucide-react";
+import { boardApi } from "./api";
+import { useRoom } from "./useRoom";
+import type { Brief, Person, Snapshot } from "./shared";
+import "./room.css";
+Object.assign(window, { EXCALIDRAW_ASSET_PATH: "/" });
+function Modal({
+  title,
+  children,
+  close,
+}: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  return (
+    <dialog ref={ref} onCancel={close}>
+      <div className="row">
+        <h2 className="grow">{title}</h2>
+        <button aria-label="Close" onClick={close}>
+          <X />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+function Share({ close }: { close: () => void }) {
+  const [people, setPeople] = useState<Person[]>([]),
+    [link, setLink] = useState(""),
+    [copied, setCopied] = useState(false),
+    [error, setError] = useState("");
+  function load() {
+    boardApi("people")
+      .then((d) => setPeople(d.people))
+      .catch((e) => setError(e.message));
+  }
+  useEffect(load, []);
+  async function send(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError("");
+    setCopied(false);
+    setLink("");
+    try {
+      const { secret } = await boardApi(
+        "invite",
+        Object.fromEntries(new FormData(e.currentTarget)),
+      );
+      setLink(location.origin + location.pathname + "#" + secret);
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function access(email: string, role: string) {
+    try {
+      await boardApi("access", { email, role });
+      setLink("");
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  return (
+    <Modal title="Share board" close={close}>
+      <p>
+        Send a single-use link to the invited email. The link expires in 24
+        hours.
+      </p>
+      <form onSubmit={send}>
+        <div className="row">
+          <input
+            className="grow"
+            type="email"
+            name="email"
+            required
+            placeholder="candidate@example.com"
+            aria-label="Recipient email"
+            onChange={() => setLink("")}
+          />
+          <select
+            name="role"
+            aria-label="Permission"
+            onChange={() => setLink("")}
+          >
+            <option value="viewer">Viewer</option>
+            <option value="editor">Editor</option>
+          </select>
+        </div>
+        <button className="primary full">Create link</button>
+      </form>
+      {link && (
+        <div className="row notice">
+          <input
+            readOnly
+            value={link}
+            aria-label="Invitation link"
+            onFocus={(e) => e.target.select()}
+          />
+          <button
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(link);
+                setCopied(true);
+              } catch {
+                setError("Select the link to copy it manually.");
+              }
+            }}
+          >
+            {copied ? <Check /> : <Copy />}
+            {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <h3>Board access</h3>
+      {people.map((p) => (
+        <div className="row person" key={p.email}>
+          <span className="grow">
+            {p.email}
+            {p.pending && <small>Pending</small>}
+          </span>
+          {p.role === "host" ? (
+            <small>Host</small>
+          ) : (
+            <>
+              <select
+                aria-label={"Role for " + p.email}
+                value={p.role}
+                onChange={(e) => access(p.email, e.target.value)}
+              >
+                <option value="viewer">Viewer</option>
+                <option value="editor">Editor</option>
+              </select>
+              <button
+                title="Remove access"
+                onClick={() => access(p.email, "remove")}
+              >
+                <Trash2 />
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+      <button
+        className="danger"
+        onClick={async () => {
+          if (confirm("End this interview and revoke all guest access?")) {
+            try {
+              await boardApi("end", {});
+              close();
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          }
+        }}
+      >
+        End interview
+      </button>
+    </Modal>
+  );
+}
+function Timer({
+  brief,
+  host,
+  toggle,
+}: {
+  brief: Brief;
+  host: boolean;
+  toggle: () => void;
+}) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const i = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(i);
+  }, []);
+  const seconds = Math.floor(
+    (brief.elapsed + Math.max(0, brief.started ? now - brief.started : 0)) /
+      1000,
+  );
+  return (
+    <button
+      className="timer"
+      title={brief.started ? "Pause timer" : "Start timer"}
+      disabled={!host || brief.closed}
+      onClick={toggle}
+    >
+      <Clock3 />
+      {String(Math.floor(seconds / 60)).padStart(2, "0")}:
+      {String(seconds % 60).padStart(2, "0")}
+      {host && !brief.closed && (brief.started ? <Pause /> : <Play />)}
+    </button>
+  );
+}
+const components = [
+  ["API server", Server, "#d3f9d8"],
+  ["Database", Database, "#e5dbff"],
+  ["Queue", Layers, "#ffec99"],
+  ["Load balancer", Network, "#a5d8ff"],
+] as const;
+export default function Room() {
+  const [editor, setEditor] = useState<ExcalidrawImperativeAPI | null>(null),
+    [open, setOpen] = useState(innerWidth > 760),
+    [share, setShare] = useState(false),
+    [shots, setShots] = useState<Snapshot[]>([]),
+    [formats, setFormats] = useState(false);
+  const { info, peers, status, failure, sendPointer, warning, setWarning } =
+    useRoom(editor);
+  const brief = info?.brief,
+    host = info?.peer.role === "host",
+    locked = !info || info.peer.role === "viewer" || status === "Reconnecting…";
+  useEffect(() => {
+    if (host)
+      boardApi("people")
+        .then((d) => setShots(d.shots))
+        .catch((e) => setWarning(e.message));
+  }, [host]);
+  async function action(name: string, data = {}) {
+    try {
+      await boardApi(name, data);
+      if (name === "snapshot") setShots((await boardApi("people")).shots);
+    } catch (e) {
+      setWarning((e as Error).message);
+    }
+  }
+  function insert(name: string, color: string) {
+    if (!editor || locked) return;
+    const { width, height, scrollX, scrollY, zoom } = editor.getAppState();
+    const existing = editor.getSceneElementsIncludingDeleted();
+    const columns = Math.max(
+      1,
+      Math.min(3, Math.floor(width / zoom.value / 210)),
+    );
+    const start = host ? 0 : columns - 1;
+    const slots = Array.from({ length: columns * 5 }, (_, i) => {
+      const column = (i + start) % columns;
+      return {
+        x:
+          width / 2 / zoom.value -
+          scrollX -
+          90 +
+          (column - (columns - 1) / 2) * 215,
+        y:
+          height / 2 / zoom.value -
+          scrollY -
+          43 +
+          [0, -1, 1, -2, 2][Math.floor(i / columns)] * 119,
+      };
+    });
+    const { x, y } =
+      slots.find(
+        (pos) =>
+          !existing.some(
+            (e) =>
+              !e.isDeleted &&
+              e.x < pos.x + 190 &&
+              e.x + e.width > pos.x - 10 &&
+              e.y < pos.y + 96 &&
+              e.y + e.height > pos.y - 10,
+          ),
+      ) ?? slots[0];
+    const elements = convertToExcalidrawElements([
+      {
+        type: name === "Database" ? "ellipse" : "rectangle",
+        x,
+        y,
+        width: 180,
+        height: 86,
+        backgroundColor: color,
+        fillStyle: "solid",
+        roughness: 0,
+        label: { text: name, fontSize: 19 },
+      },
+    ]);
+    editor.updateScene({
+      elements: [...existing, ...elements],
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+  }
+  async function download(format: string, shot?: Snapshot) {
+    try {
+      const elements = shot
+        ? await boardApi("download", { id: shot.id })
+        : editor!.getSceneElements();
+      const options = {
+        elements: elements.filter((e: { isDeleted: boolean }) => !e.isDeleted),
+        files: {},
+        appState: { exportBackground: true, viewBackgroundColor: "#ffffff" },
+      };
+      if (!options.elements.length) throw Error("Add a drawing first.");
+      const blob =
+        format === "png"
+          ? await exportToBlob(options)
+          : new Blob([(await exportToSvg(options)).outerHTML], {
+              type: "image/svg+xml",
+            });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download =
+        info?.board.title + (shot ? "-" + shot.time : "") + "." + format;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      setFormats(false);
+    } catch (e) {
+      setWarning((e as Error).message);
+      setFormats(false);
+    }
+  }
+  if (failure)
+    return (
+      <div className="center">
+        <section className="card">
+          <p role="alert">{failure}</p>
+          <a href="/">Return home</a>
+        </section>
+      </div>
+    );
+  return (
+    <div className="workspace">
+      <header>
+        <a href="/" className="row" title="Back to boards">
+          <ChevronLeft />
+          <img width="32" src="/mark.svg" alt="ShareDraw" />
+        </a>
+        <strong className="title">
+          {info?.board.title || "Opening board…"}
+        </strong>
+        <span className="status">{status}</span>
+        <div className="grow" />
+        {brief && (
+          <Timer brief={brief} host={host} toggle={() => action("timer")} />
+        )}
+        <div className="peers">
+          {peers.slice(0, 5).map((p) => (
+            <span key={p.id} title={p.name + " · " + p.role}>
+              {p.name.slice(0, 2).toUpperCase()}
+            </span>
+          ))}
+        </div>
+        <span className="role">{info?.peer.role}</span>
+        <button title="Export drawing" onClick={() => setFormats(true)}>
+          <Download />
+        </button>
+        {host && !brief?.closed && (
+          <button
+            className="primary"
+            onClick={() => setShare(true)}
+            aria-label="Invite"
+          >
+            <UserPlus />
+            <span>Invite</span>
+          </button>
+        )}
+        <button
+          title="Toggle interview panel"
+          aria-pressed={open}
+          onClick={() => setOpen(!open)}
+        >
+          <PanelRight />
+        </button>
+      </header>
+      <main>
+        <div
+          className="drawing"
+          onDropCapture={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
+          <Excalidraw
+            excalidrawAPI={setEditor}
+            viewModeEnabled={locked}
+            isCollaborating
+            onPointerUpdate={sendPointer}
+            initialData={{ appState: { viewBackgroundColor: "#ffffff" } }}
+            UIOptions={{
+              tools: { image: false },
+              canvasActions: {
+                saveToActiveFile: false,
+                loadScene: false,
+                changeViewBackgroundColor: false,
+                toggleTheme: false,
+              },
+            }}
+            onPaste={(data) => !Object.keys(data.files ?? {}).length}
+            validateEmbeddable={false}
+          />
+          {warning && (
+            <button className="toast" onClick={() => setWarning("")}>
+              {warning}
+              <X />
+            </button>
+          )}
+        </div>
+        {open && brief && (
+          <aside>
+            <div className="row eyebrow">
+              <FileText />
+              Interview brief
+              <span className="grow" />
+              <button title="Hide panel" onClick={() => setOpen(false)}>
+                <X />
+              </button>
+            </div>
+            <h2>{info.board.title}</h2>
+            <p>
+              {brief.prompt ||
+                "Use the canvas to work through the design together."}
+            </p>
+            {brief.closed && (
+              <div className="notice">Interview ended · Host only</div>
+            )}
+            {brief.tasks.length > 0 && (
+              <section>
+                <div className="row">
+                  <b className="grow">Discussion</b>
+                  <small>
+                    {brief.checked.filter(Boolean).length} /{" "}
+                    {brief.tasks.length}
+                  </small>
+                </div>
+                {brief.tasks.map((t, i) => (
+                  <label className="task" key={i}>
+                    <input
+                      type="checkbox"
+                      checked={brief.checked[i]}
+                      disabled={locked}
+                      onChange={(e) =>
+                        action("check", { index: i, done: e.target.checked })
+                      }
+                    />
+                    {t}
+                  </label>
+                ))}
+              </section>
+            )}
+            {!locked && (
+              <section>
+                <b>Architecture shapes</b>
+                <div className="shapes">
+                  {components.map(([name, Icon, color]) => (
+                    <button key={name} onClick={() => insert(name, color)}>
+                      <Icon />
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            {host && (
+              <section>
+                <div className="row">
+                  <b className="grow">Snapshots</b>
+                  <button
+                    title="Save snapshot"
+                    disabled={status !== "Live"}
+                    onClick={() => action("snapshot")}
+                  >
+                    <Camera />
+                    Save
+                  </button>
+                </div>
+                {!shots.length && (
+                  <small>Save a point in the discussion as a drawing.</small>
+                )}
+                {shots.map((shot) => (
+                  <button key={shot.id} onClick={() => download("png", shot)}>
+                    <Download />
+                    {new Date(shot.time).toLocaleTimeString()} · PNG
+                  </button>
+                ))}
+              </section>
+            )}
+          </aside>
+        )}
+      </main>
+      {share && <Share close={() => setShare(false)} />}
+      {formats && (
+        <Modal title="Export drawing" close={() => setFormats(false)}>
+          <p>Download the current canvas.</p>
+          <button className="primary" onClick={() => download("png")}>
+            Save PNG
+          </button>{" "}
+          <button onClick={() => download("svg")}>Save SVG</button>
+        </Modal>
+      )}
+    </div>
+  );
+}
