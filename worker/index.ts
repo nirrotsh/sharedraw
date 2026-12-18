@@ -4,6 +4,7 @@ import { Room } from "./room";
 import { boardIdPattern, day } from "../src/shared";
 export { Room };
 export interface Env {
+  AUTH_LIMIT: RateLimit;
   ASSETS: Fetcher;
   DB: D1Database;
   ROOMS: DurableObjectNamespace<Room>;
@@ -15,18 +16,17 @@ export interface Env {
   EMAIL_FROM?: string;
 }
 import { failure, readBody } from "./http";
-function approved(env: Env, email: string) {
-  return (env.HOST_EMAILS ?? "")
-    .toLowerCase()
-    .split(",")
-    .some((entry) => entry.trim() === email.toLowerCase());
-}
+import { approved, authorizeEmail } from "./access";
+import { sweepDirectory } from "./expiry";
 const authPaths = [
   "/api/auth/sign-in/email-otp",
   "/api/auth/email-otp/send-verification-otp",
   "/api/auth/sign-out",
 ];
 export default {
+  async scheduled(_event: ScheduledController, env: Env) {
+    await sweepDirectory(env.DB, Date.now());
+  },
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url),
       path = url.pathname,
@@ -101,28 +101,13 @@ async function route(
   });
   if (authPaths.includes(path) && post) {
     if (path !== "/api/auth/sign-out") {
-      if (
-        typeof body.email !== "string" ||
-        !body.email.trim() ||
-        body.email.length > 254
-      )
-        return failure("Invalid email.");
-      const email = body.email.trim().toLowerCase();
-      if (!local && !approved(env, email)) {
-        const id = body.boardId;
-        const permitted =
-          typeof id === "string" &&
-          boardIdPattern.test(id) &&
-          (await env.ROOMS.getByName(id).maySignIn(
-            email,
-            typeof body.invite === "string" ? body.invite : "",
-          ));
-        if (!permitted)
-          return failure(
-            "Use your invitation or a saved board link with the correct email.",
-            403,
-          );
-      }
+      const email = await authorizeEmail(
+        env,
+        local,
+        request.headers.get("CF-Connecting-IP") ?? "unknown",
+        body,
+      );
+      if (email instanceof Response) return email;
       delete body.boardId;
       delete body.invite;
       body.email = email;

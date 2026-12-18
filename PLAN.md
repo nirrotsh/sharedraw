@@ -33,15 +33,15 @@ npx wrangler deploy
 
 ## Pilot constraints
 
-- A board expires seven days after creation. Its alarm deletes live room storage and the D1 index row. This policy does not purge identity records, provider backups or downloaded copies. Agree on retention with the hiring team before collecting interview data.
+- A board expires seven days after creation. Its alarm erases live room storage independently of D1. A scheduled Worker removes expired directory rows every 15 minutes, retrying at the next run after an outage. This policy does not purge identity records, provider backups or downloaded copies. Agree on retention with the hiring team before collecting interview data.
 - Each room is capped at 32 grants including the host, 12 snapshots, 2,000 elements including deletion records and 1.5 MB of serialized scene data. Patches are limited to 400,000 characters. Large drawings and offline work are outside this pilot.
 - The client batches changes by element. Higher versions win, with a nonce tie break. Simultaneous changes to one shape can overwrite each other. Wait for **Live** before closing a tab. Pending edits are held in memory. Snapshots are downloadable drawings, without in-app restore.
 - Images, embeds and links are excluded from synchronization. The default shape tools cover drawing and architecture diagrams. Validate resource limits and harden incoming element schema checks further before allowing untrusted public registration.
 
-## Review changes
+## Sign-in and synchronization
 
-Production email sign-in accepts approved hosts, existing members on a board URL, or invitees using an unexpired fragment and matching address. The loopback demo allows arbitrary local test accounts. Do not expose it through a tunnel. A returning member may reopen the original link. Membership grants access independently of the consumed invitation.
+The [Cloudflare rate limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) caps sign-in attempts at 30 per client IP per minute per Cloudflare location before room lookup. Assign a distinct namespace ID per environment. Production email sign-in accepts approved hosts, existing members on a board URL, or invitees using an unexpired fragment and matching address. The loopback demo allows arbitrary local test accounts. Do not expose it through a tunnel. A returning member may reopen the original link. Membership grants access independently of the consumed invitation.
 
 The client renews its five-minute connection lease every four minutes through an authenticated request. If renewal lapses, reconnect checks the session again. Sign-out in a different tab can leave an existing socket active until its lease expires. Removing a guest and ending the interview disconnect guests directly.
 
-A room validates drawing fields, retains only the supported properties, and updates a cached scene after each SQLite transaction. Patches are split at element boundaries. A single oversized edit or full room pauses synchronization and leaves the canvas available for export. Wait for the saving indicator to clear before leaving. On small screens a missing status indicator means the connection is live.
+A room validates drawing fields, retains only the supported properties, and updates a cached scene after each SQLite transaction. Patches are split at element boundaries. A single oversized edit or full room pauses synchronization and leaves the canvas available for export. The browser reconnects after 12 seconds without an initial scene or progress on pending writes. Reconnection compares unsaved edits to the latest server versions. Wait for the saving indicator to clear before leaving. The status indicator is visible on desktop and mobile.

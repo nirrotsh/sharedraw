@@ -59,7 +59,8 @@ test("host, editor and viewer share a persistent room", async ({
   browser,
   page: host,
 }) => {
-  const editor = await browser.newPage(),
+  const editorContext = await browser.newContext();
+  const editor = await editorContext.newPage(),
     viewer = await browser.newPage();
   await login(host, "host@example.com");
   await host.getByText("Use example").click();
@@ -116,8 +117,14 @@ test("host, editor and viewer share a persistent room", async ({
     }
   }
   await host.setViewportSize({ width: 390, height: 740 });
+  await expect(host.locator(".status")).toBeVisible();
   await host.screenshot({ path: "test-results/mobile.png" });
   await host.setViewportSize({ width: 1280, height: 720 });
+  await expect(host.locator(".status")).toBeVisible();
+  await editor.goto("about:blank");
+  await editor.goto(candidate);
+  await editor.getByText("Join board").click();
+  await ready(editor, "editor");
   await editor.reload();
   await ready(editor, "editor");
   await editor.getByText("Queue", { exact: true }).click();
@@ -126,15 +133,20 @@ test("host, editor and viewer share a persistent room", async ({
     .toEqual(
       expect.arrayContaining(["Database", "API server", "Queue", "freedraw"]),
     );
+  const tab = await editor.context().newPage();
+  await tab.goto(editor.url());
+  await ready(tab, "editor");
   await host.getByRole("button", { name: "Invite" }).click();
   await host.getByLabel("Role for alex@example.com").selectOption("viewer");
   await ready(editor, "viewer");
+  await ready(tab, "viewer");
+  await tab.close();
   await expect(editor.getByText("API server")).toHaveCount(0);
   host.once("dialog", (d) => d.accept());
   await host.getByText("End interview").click();
   await expect(viewer.getByRole("alert")).toBeVisible();
   await expect(editor.getByRole("alert")).toBeVisible();
-  await editor.close();
+  await editorContext.close();
   await viewer.close();
 });
 
@@ -216,4 +228,68 @@ test("a verified guest cannot create boards, reuse invitations or manage access"
   );
   await guest.close();
   await other.close();
+});
+
+test("a lost acknowledgement reconnects even with a valid lease, and a rejected edit remains exportable", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let dropped = false;
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        if (!String(url).endsWith("/live")) return;
+        this.addEventListener("message", (event) => {
+          const data = JSON.parse(event.data);
+          if (data.type === "init") {
+            document.body.dataset.peer = data.peer.id;
+            Object.assign(window, { roomSocket: this });
+          }
+          if (data.type === "ack" && !dropped) {
+            event.stopImmediatePropagation();
+            dropped = true;
+            document.body.dataset.dropped = "yes";
+          }
+        });
+      }
+    };
+  });
+  await login(page, "host@example.com");
+  await page.getByText("Use example").click();
+  await page.getByText("Create board").click();
+  await ready(page, "host");
+  const old = await page.locator("body").getAttribute("data-peer");
+  await page.getByText("Database", { exact: true }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-dropped", "yes");
+  await expect(page.locator(".status")).toHaveText("Saving…");
+  const status = await page.evaluate(async () => {
+    const res = await fetch(
+      "/api/boards/" + location.pathname.split("/").pop() + "/renew",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ peer: document.body.dataset.peer }),
+      },
+    );
+    return res.status;
+  });
+  expect(status).toBe(200);
+  await expect(page.locator("body")).not.toHaveAttribute("data-peer", old!, {
+    timeout: 20000,
+  });
+  await ready(page, "host");
+  await page.evaluate(() =>
+    (window as Window & { roomSocket?: WebSocket }).roomSocket?.send(
+      JSON.stringify({ type: "patch", elements: [{}] }),
+    ),
+  );
+  await expect(page.locator(".status")).toHaveText("Unsaved");
+  await page.getByTitle("Export drawing").click();
+  const file = page.waitForEvent("download");
+  await page.getByText("Save SVG").click();
+  const fs = await import("node:fs");
+  expect(fs.readFileSync(await (await file).path(), "utf8")).toContain(
+    "Database",
+  );
 });

@@ -21,6 +21,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
   useEffect(() => {
     if (!editor) return;
     const sync = new SceneSync();
+    const ignored = new Set<string>();
     const cursors = new Map<SocketId, Collaborator>();
     let self: string,
       socket: WebSocket,
@@ -29,6 +30,8 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
       editable = false,
       attempts = 0,
       timer = 0,
+      deadline = 0,
+      stalls = 0,
       lastPointer = 0,
       first = true;
     function update() {
@@ -45,11 +48,30 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
       setStatus("Unsaved");
       setWarning(reason + " Export your drawing before reloading.");
     }
+    // HTTP renewal does not guarantee progress on the WebSocket. Detach
+    // a hung transport immediately instead of waiting for a close handshake.
+    function watchProgress() {
+      clearTimeout(deadline);
+      deadline = window.setTimeout(() => {
+        active = false;
+        socket.onmessage = socket.onclose = null;
+        socket.close(4001, "Progress timeout");
+        if (++stalls > 3) {
+          if (sync.saving) pause("Unable to confirm your changes.");
+          else setFailure("Unable to connect. Reload to try again.");
+          return;
+        }
+        setStatus("Reconnecting…");
+        timer = window.setTimeout(connect, 250);
+      }, 12000);
+    }
     function flush() {
       if (!active || !editable || socket.readyState !== 1 || !sync.saving)
         return;
       try {
+        const waiting = sync.awaitingAck;
         sync.flush((data) => socket.send(data));
+        if (!waiting && sync.awaitingAck) watchProgress();
       } catch (e) {
         pause((e as Error).message);
         socket.close(4008, "Unable to sync");
@@ -68,14 +90,20 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
     const unsubscribe = editor.onChange((elements) => {
       if (!editable || !active) return;
       for (const e of elements as Shape[]) {
-        if (!allowedTypes.includes(e.type) || e.link) {
+        if (!allowedTypes.includes(e.type)) {
+          if (e.isDeleted || ignored.has(e.id)) continue;
+          ignored.add(e.id);
           setWarning(
-            "Images, links and embeds are local only. Remove them before sharing.",
+            "Images and embeds cannot be shared. Only supported shapes are saved.",
           );
           continue;
         }
         if (!e.index) continue;
-        sync.local(e);
+        if (e.link && !ignored.has(e.id)) {
+          ignored.add(e.id);
+          setWarning("Your shape will sync without its external link.");
+        }
+        sync.local(e.link ? { ...e, link: null } : e);
       }
       report();
     });
@@ -96,14 +124,17 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
           boardId +
           "/live",
       );
+      watchProgress();
       socket.onmessage = (event) => {
         if (disposed) return;
         const msg = JSON.parse(event.data);
         if (msg.type === "init") {
+          clearTimeout(deadline);
           self = msg.peer.id;
           editable = msg.peer.role !== "viewer";
           setInfo({ board: msg.board, peer: msg.peer, brief: msg.brief });
           sync.initialize(restoreElements(msg.elements, null), editable);
+          if (!sync.saving) stalls = 0;
           attempts = 0;
           update();
           if (first && msg.elements.length)
@@ -114,6 +145,11 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
           flush();
         } else if (msg.type === "patch" || msg.type === "ack") {
           if (sync.receive(msg.elements, msg.type === "ack")) update();
+          if (msg.type === "ack") {
+            stalls = 0;
+            clearTimeout(deadline);
+            if (sync.awaitingAck) watchProgress();
+          }
           report();
         } else if (msg.type === "brief")
           setInfo((prev) => prev && { ...prev, brief: msg.brief });
@@ -137,6 +173,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
         }
       };
       socket.onclose = (event) => {
+        clearTimeout(deadline);
         active = false;
         if (disposed) return;
         if (event.code === 4008) {
@@ -176,6 +213,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
       clearInterval(interval);
       clearInterval(renewal);
       clearTimeout(timer);
+      clearTimeout(deadline);
       unsubscribe();
       socket.close();
       window.removeEventListener("beforeunload", protect);

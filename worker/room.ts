@@ -1,3 +1,4 @@
+import { handleAlarm } from "./expiry";
 import { PATCH_LIMIT } from "../src/sync";
 import { Scene } from "./scene";
 import { DurableObject } from "cloudflare:workers";
@@ -33,13 +34,17 @@ const attachment = (ws: WebSocket): Connection => ws.deserializeAttachment();
 export class Room extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
   private rates = new WeakMap<WebSocket, { second: number; count: number }>();
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
+  private initialized =
+    this.sql
+      .exec("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'")
+      .toArray().length > 0;
+  private createTables() {
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY,value TEXT); CREATE TABLE IF NOT EXISTS shapes (id TEXT PRIMARY KEY,value TEXT); CREATE TABLE IF NOT EXISTS shots(id TEXT PRIMARY KEY,time INTEGER,value TEXT)",
     );
   }
   private state(): State | undefined {
+    if (!this.initialized) return undefined;
     const row = this.sql
       .exec<{ value: string }>("SELECT value FROM meta")
       .toArray()[0];
@@ -64,6 +69,8 @@ export class Room extends DurableObject<Env> {
     tasks: string[],
   ) {
     if (this.state()) throw Error("Board exists");
+    this.createTables();
+    this.initialized = true;
     this.save({
       board,
       brief: {
@@ -410,21 +417,16 @@ export class Room extends DurableObject<Env> {
   async alarm() {
     const s = this.state();
     if (!s) return;
-    if (s.board.expires <= Date.now()) {
-      for (const w of this.ctx.getWebSockets()) w.close(4003, "Expired");
-      await this.env.DB.prepare("DELETE FROM boards WHERE id=?")
-        .bind(s.board.id)
-        .run();
+    const now = Date.now();
+    if (s.board.expires <= now) {
       this.cache = undefined;
-      await this.ctx.storage.deleteAll();
-      return;
+      this.initialized = false;
     }
-    let next = s.board.expires;
-    for (const w of this.ctx.getWebSockets()) {
-      const { until } = attachment(w);
-      if (until <= Date.now()) w.close(4001, "Renew session");
-      else next = Math.min(next, until);
-    }
-    await this.ctx.storage.setAlarm(next);
+    await handleAlarm(
+      this.ctx.storage,
+      this.ctx.getWebSockets(),
+      s.board.expires,
+      now,
+    );
   }
 }

@@ -175,7 +175,6 @@ dialog input {
 }
 @media (max-width: 900px) {
   .peers,
-  .status,
   .workspace header button span {
     display: none;
   }
@@ -219,6 +218,11 @@ dialog input {
   background: currentColor;
 }
 @media (max-width: 900px) {
+  .status {
+    display: block;
+    flex-shrink: 0;
+    font-size: 11px;
+  }
   .status:not([data-state="Live"]) {
     display: block;
     position: absolute;

@@ -21,6 +21,9 @@ export class SceneSync<T extends Version & Order = OrderedExcalidrawElement> {
   private scene = new Map<string, T>();
   private queued = new Map<string, T>();
   private sent: T[][] = [];
+  get awaitingAck() {
+    return this.sent.length > 0;
+  }
   get saving() {
     return this.queued.size > 0 || this.sent.length > 0;
   }
