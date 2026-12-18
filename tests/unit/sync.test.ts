@@ -63,3 +63,11 @@ test("reconnect retries newest unsaved change, honors conflicts and role loss", 
   assert.ok(!q.saving);
   assert.deepEqual(q.elements, [item("b", 3)]);
 });
+test("batch sizes count multibyte UTF-8 rather than UTF-16 units", () => {
+  const q = create(),
+    frames: string[] = [];
+  for (const id of ["a", "b"]) q.local(item(id, 1, "界".repeat(70000)));
+  q.flush((frame) => frames.push(frame));
+  assert.equal(frames.length, 2);
+  assert.ok(frames.every((frame) => Buffer.byteLength(frame) <= PATCH_LIMIT));
+});

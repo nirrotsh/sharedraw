@@ -16,7 +16,7 @@ export interface Env {
   EMAIL_FROM?: string;
 }
 import { failure, readBody } from "./http";
-import { approved, authorizeEmail } from "./access";
+import { approved, authorizeEmail, listed,reserveDelivery } from "./access";
 import { sweepDirectory } from "./expiry";
 const authPaths = [
   "/api/auth/sign-in/email-otp",
@@ -108,6 +108,11 @@ async function route(
         body,
       );
       if (email instanceof Response) return email;
+      if(!local&&path==="/api/auth/email-otp/send-verification-otp"){
+        if(body.type!=="sign-in")return failure("Unsupported sign-in method.")
+        if(!await reserveDelivery(env.DB,email,env.BETTER_AUTH_SECRET,Date.now()))
+          return failure("A code was recently requested. Wait before requesting another.",429)
+      }
       delete body.boardId;
       delete body.invite;
       body.email = email;
@@ -181,11 +186,13 @@ async function route(
     request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
   )
     return failure("Missing upgrade", 426);
+  if (!(await listed(env.DB, id)))
+    return failure("Board unavailable or expired.", 404);
   // Rebuild the internal request so the browser cannot supply identity headers.
   return env.ROOMS.getByName(id).fetch("https://room/" + action, {
     method: request.method,
     headers: {
-      "X-Actor": JSON.stringify(identity),
+      "X-Actor": encodeURIComponent(JSON.stringify(identity)),
       ...(action === "live" ? { Upgrade: "websocket" } : {}),
     },
     body: post ? JSON.stringify(body) : null,

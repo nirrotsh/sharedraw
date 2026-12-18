@@ -1,6 +1,10 @@
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 
 export const PATCH_LIMIT = 400_000;
+const encoder = new TextEncoder();
+export function patchBytes(data: string) {
+  return encoder.encode(data).byteLength;
+}
 type Version = { version: number; versionNonce: number };
 type Order = { index: string; id: string };
 export function newer(e: Version, old?: Version) {
@@ -66,7 +70,7 @@ export class SceneSync<T extends Version & Order = OrderedExcalidrawElement> {
       let size = prefix.length + 2;
       for (const e of this.queued.values()) {
         const item = JSON.stringify(e);
-        size += item.length + (batch.length ? 1 : 0);
+        size += patchBytes(item) + (batch.length ? 1 : 0);
         if (size > PATCH_LIMIT) break;
         batch.push(e);
         parts.push(item);

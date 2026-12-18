@@ -86,3 +86,24 @@ test("expiry erases the room even if closing a socket and deleting the directory
   await handleAlarm(storage, [socket], 100, 100);
   assert.ok(purged);
 });
+
+test("expiry cleanup retries failed storage deletion without reading attachments", async () => {
+  let attempts = 0,
+    reads = 0;
+  const socket = {
+    deserializeAttachment() {
+      reads++;
+      throw Error("invalid lease");
+    },
+    close() {},
+  } as unknown as WebSocket;
+  const storage = {
+    deleteAll: async () => {
+      if (++attempts === 1) throw Error("transient");
+    },
+  } as unknown as DurableObjectStorage;
+  await assert.rejects(handleAlarm(storage, [socket], 10, 11), /transient/);
+  await handleAlarm(storage, [socket], 10, 12);
+  assert.equal(attempts, 2);
+  assert.equal(reads, 0);
+});

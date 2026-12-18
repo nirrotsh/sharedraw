@@ -199,6 +199,7 @@ test("a verified guest cannot create boards, reuse invitations or manage access"
     [1, 2].map(() => post(guest.request, path + "join", { secret })),
   );
   expect(attempts.map((r) => r.status()).sort()).toEqual([200, 403]);
+  expect((await post(guest.request,path+"renew",{peer:"gone"})).status()).toBe(409)
   for (const op of [
     "invite",
     "access",
@@ -207,7 +208,6 @@ test("a verified guest cannot create boards, reuse invitations or manage access"
     "snapshot",
     "timer",
     "download",
-    "renew",
   ]) {
     expect(
       (
@@ -263,6 +263,11 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
   await page.getByText("Database", { exact: true }).click();
   await expect(page.locator("body")).toHaveAttribute("data-dropped", "yes");
   await expect(page.locator(".status")).toHaveText("Saving…");
+  await page.setViewportSize({ width: 390, height: 740 });
+  await expect(page.locator(".status")).toHaveCSS("pointer-events", "none");
+  await expect(page.locator(".status")).toBeVisible();
+  await page.getByTitle("Toggle interview panel").click();
+  await page.setViewportSize({ width: 1280, height: 720 });
   const status = await page.evaluate(async () => {
     const res = await fetch(
       "/api/boards/" + location.pathname.split("/").pop() + "/renew",
@@ -292,4 +297,105 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
   expect(fs.readFileSync(await (await file).path(), "utf8")).toContain(
     "Database",
   );
+});
+
+test("repeated disconnects before a write stop at the retry limit and retain local export", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      override send(data: Parameters<WebSocket["send"]>[0]) {
+        if (typeof data === "string" && JSON.parse(data).type === "patch") {
+          document.body.dataset.drops = String(
+            Number(document.body.dataset.drops || 0) + 1,
+          );
+          this.close(4001, "Simulated disconnect");
+        } else super.send(data);
+      }
+    };
+  });
+  await login(page, "host@example.com");
+  await page.getByText("Use example").click();
+  await page.getByText("Create board").click();
+  await ready(page, "host");
+  await page.getByText("Queue", { exact: true }).click();
+  await expect(page.locator(".status")).toHaveText("Unsaved");
+  await expect(page.locator("body")).toHaveAttribute("data-drops", "5");
+  await page.getByTitle("Export drawing").click();
+  const file = page.waitForEvent("download");
+  await page.getByText("Save SVG").click();
+  const fs = await import("node:fs");
+  expect(fs.readFileSync(await (await file).path(), "utf8")).toContain("Queue");
+});
+
+test("a viewer detects a silent connection and rejoins the latest scene", async ({
+  browser,
+  page: host,
+}) => {
+  await login(host, "host@example.com");
+  await host.getByText("Use example").click();
+  await host.getByText("Create board").click();
+  await ready(host, "host");
+  const link = await invite(host, "watch@example.com", "viewer");
+  const viewer = await browser.newPage();
+  await viewer.clock.install();
+  await viewer.addInitScript(() => {
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        let silent = false;
+        this.addEventListener("message", (event) => {
+          const data = JSON.parse(event.data);
+          if (data.type === "init") {
+            document.body.dataset.peer = data.peer.id;
+            silent = !document.body.dataset.pong;
+          }
+          if (data.type === "pong") document.body.dataset.pong = "received";
+          if (silent && data.type !== "init") event.stopImmediatePropagation();
+        });
+      }
+    };
+  });
+  await login(viewer, "watch@example.com", link);
+  await viewer.getByText("Join board").click();
+  await ready(viewer, "viewer");
+  const old = await viewer.locator("body").getAttribute("data-peer");
+  await host.getByText("Redirect flow").click();
+  await viewer.clock.fastForward(26000);
+  await expect(viewer.locator("body")).toHaveAttribute("data-pong", "received");
+  await viewer.clock.fastForward(11000);
+  await expect(viewer.locator("body")).not.toHaveAttribute("data-peer", old!);
+  await ready(viewer, "viewer");
+  await expect(viewer.getByRole("checkbox").first()).toBeChecked();
+  await viewer.close();
+});
+
+test("a rejected session renewal stops reconnecting while an expired socket is replaced", async ({
+  page,
+}) => {
+  await page.clock.install();
+  let connections = 0,
+    renewals = 0;
+  page.on("websocket", (ws) => {
+    if (ws.url().endsWith("/live")) connections++;
+  });
+  await page.route("**/renew", (route) =>
+    route.fulfill({
+      status: ++renewals === 1 ? 409 : 401,
+      json: { error: "Expired" },
+    }),
+  );
+  await login(page, "host@example.com");
+  await page.getByText("Use example").click();
+  await page.getByText("Create board").click();
+  await ready(page, "host");
+  await page.clock.fastForward(241000);
+  await expect.poll(() => connections).toBe(2);
+  await ready(page, "host");
+  await page.clock.fastForward(241000);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.clock.fastForward(30000);
+  expect(connections).toBe(2);
 });

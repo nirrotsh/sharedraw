@@ -57,3 +57,13 @@ export type RoomAction =
   | "download"
   | "member"
   | "renew";
+
+export const heartbeatRequest = '{"type":"ping"}';
+export const heartbeatReply = '{"type":"pong"}';
+export type RoomEvent<T> =
+  | { type: "init"; peer: Peer; board: Board; brief: Brief; elements: T[] }
+  | { type: "peers"; peers: Peer[] }
+  | { type: "pointer"; id: string; x: number; y: number }
+  | { type: "brief"; brief: Brief }
+  | { type: "patch" | "ack"; elements: T[] }
+  | { type: "pong" };

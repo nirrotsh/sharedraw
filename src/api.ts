@@ -14,6 +14,13 @@ type RoomResults = {
   invite: { secret: string };
   download: ExcalidrawElement[];
 };
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 async function request<T>(path: string, body?: object): Promise<T> {
   const res = await fetch(
     "/api/" + path,
@@ -28,7 +35,8 @@ async function request<T>(path: string, body?: object): Promise<T> {
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) {
     const error = data as { message?: string; error?: string } | null;
-    throw Error(
+    throw new ApiError(
+      res.status,
       error?.message || error?.error || "Request failed. Please try again.",
     );
   }

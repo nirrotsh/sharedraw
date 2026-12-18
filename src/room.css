@@ -224,13 +224,18 @@ dialog input {
     font-size: 11px;
   }
   .status:not([data-state="Live"]) {
-    display: block;
+    pointer-events: none;
     position: absolute;
-    top: 67px;
-    left: 12px;
-    background: #fff5d6;
-    padding: 4px 9px;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    margin-top: 2px;
+    padding: 2px 10px;
     border-radius: 6px;
-    z-index: 30;
+    background: #fff5d6;
+    z-index: 18;
+  }
+  .workspace header {
+    position: relative;
   }
 }

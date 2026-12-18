@@ -29,6 +29,6 @@ npx playwright install chromium
 npm test
 ```
 
-Stop the dev server before testing. The suite uses port 8787 and separate data under `.wrangler/tests`. With Chrome installed, use `CHROME_CHANNEL=chrome npm test` to skip downloading Chromium.
+The test command runs unit tests, a bundled Worker integration test with simulated mail delivery, and browser interviews. Stop the dev server before testing. The suite uses port 8787 and separate data under `.wrangler/tests`. With Chrome installed, use `CHROME_CHANNEL=chrome npm test` to skip downloading Chromium.
 
 See [Deployment and operating limits](PLAN.md) before hosting an interview. The three earlier mockups remain on branch `prototype/interview-room`.

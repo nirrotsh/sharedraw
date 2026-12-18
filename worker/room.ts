@@ -1,10 +1,13 @@
 import { handleAlarm } from "./expiry";
-import { PATCH_LIMIT } from "../src/sync";
+import { PATCH_LIMIT, patchBytes } from "../src/sync";
 import { Scene } from "./scene";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
 import { failure } from "./http";
 import {
+  type RoomEvent,
+  heartbeatRequest,
+  heartbeatReply,
   type Board,
   type Brief,
   type Role,
@@ -85,17 +88,13 @@ export class Room extends DurableObject<Env> {
     });
     await this.ctx.storage.setAlarm(board.expires);
   }
-  private broadcast(data: unknown, skip?: WebSocket) {
+  private broadcast(data: RoomEvent<Shape>, skip?: WebSocket) {
     const json = JSON.stringify(data);
     for (const ws of this.ctx.getWebSockets())
       if (ws !== skip && ws.readyState === 1) {
-        if (attachment(ws).until <= Date.now()) ws.close(4001, "Renew session");
-        else
-          try {
-            ws.send(json);
-          } catch {
-            this.closePeer(ws);
-          }
+        if (attachment(ws).until <= Date.now())
+          this.closePeer(ws, 4001, "Renew session");
+        else this.send(ws, json);
       }
   }
   private presence() {
@@ -109,7 +108,8 @@ export class Room extends DurableObject<Env> {
   }
   private disconnect(user: string, code: number) {
     for (const ws of this.ctx.getWebSockets())
-      if (attachment(ws).user === user) ws.close(code, "Access changed");
+      if (attachment(ws).user === user)
+        this.closePeer(ws, code, "Access changed");
   }
   async maySignIn(email: string, secret: string) {
     const digest = secret ? await hash(secret) : null;
@@ -127,7 +127,9 @@ export class Room extends DurableObject<Env> {
     );
   }
   async fetch(req: Request) {
-    const actor: Actor = JSON.parse(req.headers.get("X-Actor")!);
+    const actor: Actor = JSON.parse(
+      decodeURIComponent(req.headers.get("X-Actor")!),
+    );
     const action = new URL(req.url).pathname.slice(1);
     const body =
       req.method === "POST" ? await req.json<Record<string, unknown>>() : {};
@@ -160,7 +162,7 @@ export class Room extends DurableObject<Env> {
           ws.readyState === 1
         );
       });
-      if (!socket) return failure("Connection expired.", 403);
+      if (!socket) return failure("Connection expired.", 409);
       socket.serializeAttachment({
         ...attachment(socket),
         until: Math.min(now + 5 * 60000, actor.until),
@@ -243,15 +245,19 @@ export class Room extends DurableObject<Env> {
     };
     const until = Math.min(actor.until, now + 5 * 60_000);
     ws.serializeAttachment({ user: actor.id, peer, until });
+    this.ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair(heartbeatRequest, heartbeatReply),
+    );
     this.ctx.acceptWebSocket(ws);
-    ws.send(
+    this.send(
+      ws,
       JSON.stringify({
         type: "init",
         peer,
         board: s.board,
         brief: s.brief,
         elements: this.scene.ordered(),
-      }),
+      } satisfies RoomEvent<Shape>),
     );
     this.presence();
     const alarm = await this.ctx.storage.getAlarm();
@@ -357,10 +363,11 @@ export class Room extends DurableObject<Env> {
       rate = { second, count: 0 };
       this.rates.set(ws, rate);
     }
+    if (++rate.count > 80) return ws.close(4013, "Slow down");
     if (
-      ++rate.count > 80 ||
       typeof raw !== "string" ||
-      raw.length > PATCH_LIMIT
+      raw.length > PATCH_LIMIT ||
+      patchBytes(raw) > PATCH_LIMIT
     )
       return ws.close(4008, "Limit exceeded");
     let msg;
@@ -397,15 +404,28 @@ export class Room extends DurableObject<Env> {
     const { changed, conflicts } = result;
     if (changed.length)
       this.broadcast({ type: "patch", elements: changed }, ws);
-    ws.send(JSON.stringify({ type: "ack", elements: conflicts }));
+    this.send(
+      ws,
+      JSON.stringify({
+        type: "ack",
+        elements: conflicts,
+      } satisfies RoomEvent<Shape>),
+    );
   }
   webSocketClose(ws: WebSocket) {
-    ws.close();
+    this.closePeer(ws, 1000, "Closed");
     this.presence();
   }
-  private closePeer(ws: WebSocket) {
+  private send(ws: WebSocket, json: string) {
     try {
-      ws.close(1011, "Connection error");
+      ws.send(json);
+    } catch {
+      this.closePeer(ws);
+    }
+  }
+  private closePeer(ws: WebSocket, code = 1011, reason = "Connection error") {
+    try {
+      ws.close(code, reason);
     } catch {
       /* The transport is already gone. */
     }
@@ -418,15 +438,15 @@ export class Room extends DurableObject<Env> {
     const s = this.state();
     if (!s) return;
     const now = Date.now();
-    if (s.board.expires <= now) {
-      this.cache = undefined;
-      this.initialized = false;
-    }
     await handleAlarm(
       this.ctx.storage,
       this.ctx.getWebSockets(),
       s.board.expires,
       now,
     );
+    if (s.board.expires <= now) {
+      this.cache = undefined;
+      this.initialized = false;
+    }
   }
 }
