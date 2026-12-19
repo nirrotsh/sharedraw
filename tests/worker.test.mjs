@@ -36,6 +36,7 @@ export default {
 test("hosted Worker gates OTP delivery, rejects foreign origins, and expires data independently", async (t) => {
   const origin = "https://board.example.com",
     deliveries = [];
+  let rejectDelivery = false;
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: [
@@ -63,6 +64,7 @@ test("hosted Worker gates OTP delivery, rejects foreign origins, and expires dat
       outboundService: async (req) => {
         assert.equal(req.url, "https://api.resend.com/emails");
         deliveries.push(await req.json());
+        if (rejectDelivery) return Response.json({}, { status: 403 });
         return Response.json({ id: "mock" });
       },
     }),
@@ -116,6 +118,12 @@ test("hosted Worker gates OTP delivery, rejects foreign origins, and expires dat
   );
   assert.equal(signin.status, 200);
   assert.ok(signin.headers.get("set-cookie")?.includes("HttpOnly"));
+  await db.prepare("UPDATE otp_delivery SET last_send=0,window_start=0").run();
+  rejectDelivery = true;
+  const rejected = await send(host, "192.0.2.3");
+  assert.equal(rejected.status, 502);
+  assert.match((await rejected.json()).error, /could not be sent/);
+  assert.equal((await send(host, "192.0.2.4")).status, 429);
   await db.prepare("UPDATE otp_delivery SET last_send=0,window_start=0").run();
   await db
     .prepare(

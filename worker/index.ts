@@ -18,9 +18,10 @@ export interface Env {
 import { failure, readBody } from "./http";
 import { approved, authorizeEmail, listed,reserveDelivery } from "./access";
 import { sweepDirectory } from "./expiry";
+const sendCodePath = "/api/auth/email-otp/send-verification-otp";
 const authPaths = [
   "/api/auth/sign-in/email-otp",
-  "/api/auth/email-otp/send-verification-otp",
+  sendCodePath,
   "/api/auth/sign-out",
 ];
 export default {
@@ -61,6 +62,7 @@ async function route(
   const local =
     env.LOCAL_CODES === "true" && url.origin === "http://127.0.0.1:8787";
   let code: string | undefined;
+  let deliveryAccepted = false;
   const auth = betterAuth({
     database: env.DB,
     baseURL: env.APP_ORIGIN,
@@ -76,8 +78,10 @@ async function route(
             code = otp;
             return;
           }
-          if (!env.RESEND_API_KEY || !env.EMAIL_FROM)
+          if (!env.RESEND_API_KEY || !env.EMAIL_FROM) {
+            console.error("ShareDraw email configuration is incomplete");
             throw Error("Missing mail configuration");
+          }
           const result = await fetch("https://api.resend.com/emails", {
             method: "POST",
             headers: {
@@ -94,7 +98,13 @@ async function route(
                 " to sign in to ShareDraw. This code expires in five minutes.",
             }),
           });
-          if (!result.ok) throw Error("Email delivery failed");
+          if (!result.ok) {
+            console.error("ShareDraw email request rejected by Resend", {
+              status: result.status,
+            });
+            throw Error("Email delivery failed");
+          }
+          deliveryAccepted = true;
         },
       }),
     ],
@@ -108,10 +118,11 @@ async function route(
         body,
       );
       if (email instanceof Response) return email;
-      if(!local&&path==="/api/auth/email-otp/send-verification-otp"){
-        if(body.type!=="sign-in")return failure("Unsupported sign-in method.")
-        if(!await reserveDelivery(env.DB,email,env.BETTER_AUTH_SECRET,Date.now()))
-          return failure("A code was recently requested. Wait before requesting another.",429)
+      if (!local && path === sendCodePath) {
+        if (body.type !== "sign-in") return failure("Unsupported sign-in method.");
+        if (!(await reserveDelivery(env.DB, email, env.BETTER_AUTH_SECRET, Date.now()))) {
+          return failure("A code was recently requested. Wait before requesting another.", 429);
+        }
       }
       delete body.boardId;
       delete body.invite;
@@ -120,6 +131,10 @@ async function route(
     const res = await auth.handler(
       new Request(request, { body: JSON.stringify(body) }),
     );
+    // Better Auth can return success after its email callback throws.
+    if (path === sendCodePath && res.ok && !local && !deliveryAccepted) {
+      return failure("The sign-in email could not be sent. Try again in a minute.", 502);
+    }
     return local && code && res.ok ? Response.json({ code }) : res;
   }
   const session = await auth.api.getSession({ headers: request.headers });
