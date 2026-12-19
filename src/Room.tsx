@@ -65,7 +65,8 @@ function Modal({
 }
 function Share({ close }: { close: () => void }) {
   const [people, setPeople] = useState<Person[]>([]),
-    [link, setLink] = useState(""),
+    [invite, setInvite] = useState<{ code: string; name: string }>(),
+    [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false),
     [error, setError] = useState("");
   function load() {
@@ -78,22 +79,26 @@ function Share({ close }: { close: () => void }) {
     e.preventDefault();
     setError("");
     setCopied(false);
-    setLink("");
+    setInvite(undefined);
+    setBusy(true);
     try {
-      const { secret } = await boardApi(
+      const result = await boardApi(
         "invite",
         Object.fromEntries(new FormData(e.currentTarget)),
       );
-      setLink(location.origin + location.pathname + "#" + secret);
+      setInvite(result);
       load();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
-  async function access(email: string, role: string) {
+  const link = location.origin + location.pathname;
+  async function access(id: string, role: string) {
     try {
-      await boardApi("access", { email, role });
-      setLink("");
+      await boardApi("access", { id, role });
+      setInvite(undefined);
       load();
     } catch (e) {
       setError((e as Error).message);
@@ -102,60 +107,69 @@ function Share({ close }: { close: () => void }) {
   return (
     <Modal title="Share board" close={close}>
       <p>
-        Send a single-use link to the invited email. The link expires in 24
-        hours.
+        Choose a role, then send the link and code in chat. Each code works once
+        and expires in 24 hours.
       </p>
       <form onSubmit={send}>
-        <div className="row">
-          <input
-            className="grow"
-            type="email"
-            name="email"
-            required
-            placeholder="candidate@example.com"
-            aria-label="Recipient email"
-            onChange={() => setLink("")}
-          />
+        <div className="row" style={{ marginTop: 16 }}>
           <select
+            className="grow"
             name="role"
             aria-label="Permission"
-            onChange={() => setLink("")}
+            disabled={busy}
+            onChange={() => setInvite(undefined)}
           >
             <option value="viewer">Viewer</option>
             <option value="editor">Editor</option>
           </select>
+          <button disabled={busy} className="primary">
+            Create code
+          </button>
         </div>
-        <button className="primary full">Create link</button>
       </form>
-      {link && (
-        <div className="row notice">
-          <input
-            readOnly
-            value={link}
-            aria-label="Invitation link"
-            onFocus={(e) => e.target.select()}
-          />
+      {invite && (
+        <div className="notice">
+          <strong>{invite.name} · Shown once</strong>
+          <label>
+            Board link
+            <input readOnly value={link} onFocus={(e) => e.target.select()} />
+          </label>
+          <label>
+            Invitation code
+            <input
+              readOnly
+              className="invite-code"
+              value={invite.code}
+              onFocus={(e) => e.target.select()}
+            />
+          </label>
           <button
+            className="primary full"
             onClick={async () => {
               try {
-                await navigator.clipboard.writeText(link);
+                await navigator.clipboard.writeText(
+                  "Join my ShareDraw board\n" +
+                    link +
+                    "\nInvitation code: " +
+                    invite.code,
+                );
                 setCopied(true);
               } catch {
-                setError("Select the link to copy it manually.");
+                setError("Select the link and code to copy them manually.");
               }
             }}
           >
             {copied ? <Check /> : <Copy />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? "Copied" : "Copy link and code"}
           </button>
         </div>
       )}
       {error && <p role="alert">{error}</p>}
       <h3>Board access</h3>
       {people.map((p) => (
-        <div className="row person" key={p.email}>
+        <div className="row person" key={p.id}>
           <span className="grow">
-            {p.email}
+            {p.name}
             {p.pending && <small>Pending</small>}
           </span>
           {p.role === "host" ? (
@@ -163,16 +177,16 @@ function Share({ close }: { close: () => void }) {
           ) : (
             <>
               <select
-                aria-label={"Role for " + p.email}
+                aria-label={"Role for " + p.name}
                 value={p.role}
-                onChange={(e) => access(p.email, e.target.value)}
+                onChange={(e) => access(p.id, e.target.value)}
               >
                 <option value="viewer">Viewer</option>
                 <option value="editor">Editor</option>
               </select>
               <button
                 title="Remove access"
-                onClick={() => access(p.email, "remove")}
+                onClick={() => access(p.id, "remove")}
               >
                 <Trash2 />
               </button>

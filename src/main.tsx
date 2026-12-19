@@ -4,12 +4,12 @@ import {
   ArrowRight,
   Plus,
   ArrowUpRight,
-  Clock3,
   LogOut,
   Layers,
   PenLine,
 } from "lucide-react";
-import { api, boardId, invite, boardApi } from "./api";
+import { Hosts } from "./Hosts";
+import { api, boardId, boardApi } from "./api";
 import type { User, Board } from "./shared";
 import "./style.css";
 const Room = lazy(() => import("./Room"));
@@ -28,38 +28,21 @@ const example = {
   tasks: "Redirect flow\nUnique short codes\nExpired links",
 };
 function Login({ local, refresh }: { local: boolean; refresh: () => void }) {
-  const [email, setEmail] = useState(""),
-    [sent, setSent] = useState(false),
+  const [name, setName] = useState(""),
     [code, setCode] = useState(""),
-    [hint, setHint] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
-      if (!sent) {
-        const data = await api("auth/email-otp/send-verification-otp", {
-          email,
-          type: "sign-in",
-          boardId,
-          invite,
-        });
-        setSent(true);
-        setHint(data.code ?? "");
-      } else {
-        await api("auth/sign-in/email-otp", {
-          email,
-          otp: code,
-          boardId,
-          invite,
-        });
-        refresh();
-      }
+      if (boardId) await boardApi("join", { name, code });
+      else await api("auth/host", { key: code });
+      refresh();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
       setBusy(false);
     }
   }
@@ -157,74 +140,51 @@ function Login({ local, refresh }: { local: boolean; refresh: () => void }) {
       </section>
       <div className="center">
         <form className="login" onSubmit={submit}>
-          <h2>
-            {sent
-              ? "Check your code"
-              : boardId
-                ? "Join the interview"
-                : "Sign in to ShareDraw"}
-          </h2>
+          <h2>{boardId ? "Join the interview" : "Host sign-in"}</h2>
           <p>
-            {sent
-              ? "Enter the six-digit code for " + email
-              : boardId
-                ? "Use the email your interviewer invited."
-                : "Interviewers can sign in here. Guests should open their board link."}
+            {boardId
+              ? "Enter your display name and the one-time code your host shared in chat."
+              : "Use your private host key to create and manage boards. Guests can join from their board link."}
           </p>
-          {sent ? (
-            <>
-              <label>
-                Sign-in code
-                <input
-                  autoFocus
-                  required
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  pattern="[0-9]{6}"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                />
-              </label>
-              {hint && (
-                <p className="notice">
-                  Local test code <strong>{hint}</strong>
-                </p>
-              )}
-            </>
-          ) : (
+          {boardId && (
             <label>
-              Email address
+              Your name
               <input
                 required
-                autoComplete="email"
-                type="email"
-                placeholder="you@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="name"
+                maxLength={40}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
               />
             </label>
           )}
+          <label>
+            {boardId ? "Invitation code" : "Host key"}
+            <input
+              required
+              autoComplete={boardId ? "one-time-code" : "current-password"}
+              type={boardId ? "text" : "password"}
+              spellCheck={false}
+              placeholder={
+                boardId ? "XXXX-XXXX-XXXX" : "Paste your private key"
+              }
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+          </label>
           {error && <p role="alert">{error}</p>}
           <button className="primary full" disabled={busy}>
-            {busy ? "Working…" : sent ? "Sign in" : "Send code"} <ArrowRight />
+            {busy ? "Working…" : boardId ? "Join board" : "Sign in"}
+            <ArrowRight />
           </button>
-          {sent ? (
-            <button
-              type="button"
-              className="full"
-              onClick={() => {
-                setSent(false);
-                setCode("");
-                setError("");
-              }}
-            >
-              Use another email
-            </button>
+          {boardId ? (
+            <a className="row" style={{ marginTop: 20 }} href="/">
+              Host sign-in
+            </a>
           ) : (
             local && (
               <p className="notice">
-                Local demo · Use <b>host@example.com</b> to create boards. Use a
-                different email for each guest.
+                Local host key <strong>local-demo</strong>
               </p>
             )
           )}
@@ -234,15 +194,15 @@ function Login({ local, refresh }: { local: boolean; refresh: () => void }) {
   );
 }
 function Home({ user, logout }: { user: User; logout: () => void }) {
+  const [managing, setManaging] = useState(false);
   const [boards, setBoards] = useState<Board[]>([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState({ title: "", prompt: "", tasks: "" });
   useEffect(() => {
-    if (user.host)
-      api("boards")
-        .then(setBoards)
-        .catch((e) => setError(e.message));
+    api("boards")
+      .then(setBoards)
+      .catch((e) => setError(e.message));
   }, []);
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -260,153 +220,123 @@ function Home({ user, logout }: { user: User; logout: () => void }) {
       <header>
         <Brand />
         <span className="grow" />
-        <small>{user.email}</small>
+        {user.admin && (
+          <button onClick={() => setManaging(true)}>Manage hosts</button>
+        )}
+        <small>{user.name}</small>
         <button onClick={logout} title="Sign out">
           <LogOut />
         </button>
       </header>
-      {user.host ? (
-        <div className="home">
-          <div>
-            <div className="eyebrow">Interviewer workspace</div>
-            <h1>Your boards</h1>
-            <p>Boards expire seven days after creation.</p>
-            {error && <p role="alert">{error}</p>}
-            {boards.length ? (
-              boards.map((b) => (
-                <a className="card row" key={b.id} href={"/board/" + b.id}>
-                  <span className="badge">
-                    <Layers />
-                  </span>
-                  <span className="grow">
-                    <b>{b.title}</b>
-                    <small>
-                      Expires {new Date(b.expires).toLocaleString()}
-                    </small>
-                  </span>
-                  <ArrowUpRight />
-                </a>
-              ))
-            ) : (
-              <div className="empty">
-                <PenLine />
-                <h3>Ready for your first interview?</h3>
-                <p>Create a board, then invite your candidate.</p>
-              </div>
-            )}
-          </div>
-          <form className="card" onSubmit={create}>
-            <div className="row">
-              <h2>New board</h2>
-              <span className="grow" />
-              <button type="button" onClick={() => setDraft(example)}>
-                Use example
-              </button>
+      {managing && <Hosts close={() => setManaging(false)} />}
+      <div className="home">
+        <div>
+          <div className="eyebrow">Interviewer workspace</div>
+          <h1>Your boards</h1>
+          <p>Boards expire seven days after creation.</p>
+          {error && <p role="alert">{error}</p>}
+          {boards.length ? (
+            boards.map((b) => (
+              <a className="card row" key={b.id} href={"/board/" + b.id}>
+                <span className="badge">
+                  <Layers />
+                </span>
+                <span className="grow">
+                  <b>{b.title}</b>
+                  <small>Expires {new Date(b.expires).toLocaleString()}</small>
+                </span>
+                <ArrowUpRight />
+              </a>
+            ))
+          ) : (
+            <div className="empty">
+              <PenLine />
+              <h3>Ready for your first interview?</h3>
+              <p>Create a board, then invite your candidate.</p>
             </div>
-            <label>
-              Board title
-              <input
-                required
-                maxLength={90}
-                value={draft.title}
-                placeholder="Design a rate limiter"
-                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              />
-            </label>
-            <label>
-              Interview prompt
-              <textarea
-                rows={4}
-                maxLength={2000}
-                value={draft.prompt}
-                onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-                placeholder="What should the candidate design?"
-              />
-            </label>
-            <label>
-              Checklist <small>One topic per line, up to 12</small>
-              <textarea
-                rows={3}
-                maxLength={1500}
-                value={draft.tasks}
-                onChange={(e) => setDraft({ ...draft, tasks: e.target.value })}
-                placeholder={"Requirements\nData model\nTradeoffs"}
-              />
-            </label>
-            <button className="primary full" disabled={busy}>
-              <Plus />
-              Create board
+          )}
+        </div>
+        <form className="card" onSubmit={create}>
+          <div className="row">
+            <h2>New board</h2>
+            <span className="grow" />
+            <button type="button" onClick={() => setDraft(example)}>
+              Use example
             </button>
-          </form>
-        </div>
-      ) : (
-        <div className="center">
-          <section className="card">
-            <Clock3 />
-            <h2>Waiting for an invitation</h2>
-            <p>Open the link from your interviewer to join a board.</p>
-          </section>
-        </div>
-      )}
+          </div>
+          <label>
+            Board title
+            <input
+              required
+              maxLength={90}
+              value={draft.title}
+              placeholder="Design a rate limiter"
+              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+            />
+          </label>
+          <label>
+            Interview prompt
+            <textarea
+              rows={4}
+              maxLength={2000}
+              value={draft.prompt}
+              onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
+              placeholder="What should the candidate design?"
+            />
+          </label>
+          <label>
+            Checklist <small>One topic per line, up to 12</small>
+            <textarea
+              rows={3}
+              maxLength={1500}
+              value={draft.tasks}
+              onChange={(e) => setDraft({ ...draft, tasks: e.target.value })}
+              placeholder={"Requirements\nData model\nTradeoffs"}
+            />
+          </label>
+          <button className="primary full" disabled={busy}>
+            <Plus />
+            Create board
+          </button>
+        </form>
+      </div>
     </>
   );
 }
 function App() {
   const [account, setAccount] = useState<{
-      user: User | null;
-      local: boolean;
-    }>(),
-    [error, setError] = useState(""),
-    [joining, setJoining] = useState(false),
-    [joined, setJoined] = useState(!invite);
+    user: User | null;
+    local: boolean;
+    member: boolean;
+  }>();
+  const [error, setError] = useState("");
   function refresh() {
-    api("me")
-      .then(setAccount)
+    setError("");
+    Promise.all([
+      api("me"),
+      boardId ? boardApi("member", {}) : Promise.resolve({ member: false }),
+    ])
+      .then(([me, access]) => setAccount({ ...me, ...access }))
       .catch((e) => setError(e.message));
   }
   useEffect(refresh, []);
   async function logout() {
     await api("auth/sign-out", {});
-    setAccount(undefined);
-    setError("");
     refresh();
   }
-  if (!account)
-    return <div className="center">{error || "Opening ShareDraw…"}</div>;
-  if (!account.user) return <Login local={account.local} refresh={refresh} />;
-  if (!boardId) return <Home user={account.user} logout={logout} />;
-  if (!joined)
+  if (error)
     return (
       <div className="center">
-        <section className="card">
-          <Brand />
-          <h2>Join this interview?</h2>
-          <p>Signed in as {account.user.email}</p>
-          {error && <p role="alert">{error}</p>}
-          <button
-            className="primary"
-            disabled={joining}
-            onClick={async () => {
-              setJoining(true);
-              try {
-                const { member } = await boardApi("member", {});
-                if (!member) await boardApi("join", { secret: invite });
-                setJoined(true);
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setJoining(false);
-              }
-            }}
-          >
-            Join board
-          </button>
-          <button disabled={joining} onClick={logout}>
-            Switch account
-          </button>
+        <section>
+          <p role="alert">{error}</p>
+          <a href="/">Return home</a>
         </section>
       </div>
     );
+  if (!account) return <div className="center">Opening ShareDraw…</div>;
+  if (!boardId && account.user)
+    return <Home user={account.user} logout={logout} />;
+  if (!account.member) return <Login local={account.local} refresh={refresh} />;
   return (
     <Suspense fallback={<div className="center">Opening board…</div>}>
       <Room />

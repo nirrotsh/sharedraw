@@ -5,7 +5,6 @@ if (!existsSync(".dev.vars")) {
     ".dev.vars",
     [
       "APP_ORIGIN=http://127.0.0.1:8787",
-      "HOST_EMAILS=host@example.com",
       "LOCAL_CODES=true",
       "BETTER_AUTH_SECRET=" + randomBytes(32).toString("hex"),
       "",

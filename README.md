@@ -2,7 +2,7 @@
 
 # ShareDraw
 
-An interview whiteboard with a collapsible brief, shared checklist, timer, architecture shapes, live cursors and PNG/SVG export. The host can invite verified editors and viewers, change permissions, save drawing snapshots and end access.
+An interview whiteboard with a collapsible brief, shared checklist, timer, architecture shapes, live cursors and PNG/SVG export. The host can invite editors and viewers, change permissions, save drawing snapshots and end access.
 
 ## Run a local interview
 
@@ -13,13 +13,14 @@ npm ci
 npm run dev
 ```
 
-1. Open [ShareDraw locally](http://127.0.0.1:8787). Use **host@example.com** and enter the local code displayed on screen.
-2. Choose **Use example** to load the URL shortener prompt, then **Create board**.
-3. Choose **Invite**, enter a different email and select **Editor** or **Viewer**. Create and copy the link. The host sends it manually.
-4. Open the link in a separate browser profile, sign in with that exact email, and confirm **Join board**. Bookmark the resulting clean URL for later access.
-5. Draw together, start the timer and check off topics. A host can save up to 12 snapshots and download them as PNG. **End interview** permanently removes all guests and invitations. The host keeps access until expiry.
+1. Open [ShareDraw locally](http://127.0.0.1:8787) and use the local owner key `local-demo`.
+2. Choose **Manage hosts** to add a host, replace their key or revoke access. Copy each new key when issued and send it privately to that host. Only the owner can manage hosts.
+3. Choose **Use example** to load the URL shortener prompt, then **Create board**.
+4. Choose **Invite**, select **Editor** or **Viewer** and click **Create code**. Use **Copy link and code** to send the invitation in chat. Create one code per guest.
+5. Open the link in a separate browser profile. Enter a display name and the code, then choose **Join board**. Returning guests can reopen the same link in the same browser. A new browser requires another code.
+6. Draw together, start the timer and check off topics. A host can save up to 12 snapshots and download them as PNG. **End interview** permanently removes all guests and invitations. The host keeps access until expiry.
 
-The first run creates a private local `.dev.vars` with a random secret and initializes local storage under `.wrangler/local`. Development uses a static Vite build. Restart the command after changing browser code. Keep this demo on loopback. Anyone with access to local test codes can impersonate a user.
+The first run creates a private local `.dev.vars` and initializes local storage under `.wrangler/local`. Restart the command after changing browser code. Keep the demo on loopback because it uses a public test key.
 
 ## Checks
 

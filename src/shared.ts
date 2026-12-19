@@ -14,11 +14,12 @@ export interface Brief {
   closed: boolean;
 }
 export interface User {
-  email: string;
-  host: boolean;
+  name: string;
+  admin: boolean;
 }
 export interface Person {
-  email: string;
+  name: string;
+  id: string;
   role: Role;
   pending: boolean;
 }

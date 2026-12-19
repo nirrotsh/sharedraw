@@ -1,51 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authorizeEmail } from "../../worker/access.ts";
+import { inviteCode, normalizeCode, displayName } from "../../worker/access.ts";
 import { handleAlarm, sweepDirectory } from "../../worker/expiry.ts";
 
-test("hosted OTP checks budget before any room lookup and delegates clean links and invitations", async () => {
-  let allowed = false,
-    lookups = 0;
-  const email = "guest@example.com",
-    boardId = crypto.randomUUID();
-  const env = {
-    DB: {
-      prepare: () => ({
-        bind: (id: string) => ({
-          first: async () => (id === boardId ? { ok: 1 } : null),
-        }),
-      }),
-    },
-    HOST_EMAILS: "host@example.com",
-    AUTH_LIMIT: { limit: async () => ({ success: allowed }) },
-    ROOMS: {
-      getByName: () => {
-        lookups++;
-        return {
-          maySignIn: async (user: string, secret: string) =>
-            user === email && (!secret || secret === "valid"),
-        };
-      },
-    },
-  } as unknown as Parameters<typeof authorizeEmail>[0];
-  const auth = (body: object) =>
-    authorizeEmail(env, false, "client", { email, ...body });
-  assert.equal(((await auth({ boardId })) as Response).status, 429);
-  assert.equal(lookups, 0);
-  allowed = true;
-  assert.equal(await auth({ email: "HOST@example.com" }), "host@example.com");
-  assert.equal(((await auth({ boardId: "invalid" })) as Response).status, 403);
+test("chat codes accept pasted separators and display names are bounded", () => {
+  const code = inviteCode();
+  assert.match(code, /^[A-HJ-NP-Z2-9]{12}$/);
   assert.equal(
-    ((await auth({ boardId: crypto.randomUUID() })) as Response).status,
-    403,
+    normalizeCode(
+      " " + code.slice(0, 4).toLowerCase() + "-" + code.slice(4) + " ",
+    ),
+    code,
   );
-  assert.equal(lookups, 0);
-  assert.equal(await auth({ boardId }), email);
-  assert.equal(await auth({ boardId, invite: "valid" }), email);
-  assert.equal(
-    ((await auth({ boardId, invite: "wrong" })) as Response).status,
-    403,
-  );
+  assert.equal(displayName("   Alex   "), "Alex");
+  assert.equal(displayName("A".repeat(41)), "");
+  assert.equal(displayName("A\nB"), "");
 });
 test("lease alarm closes stale sockets and never schedules later than board expiry", async () => {
   const calls: number[] = [];

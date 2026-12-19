@@ -1,5 +1,11 @@
-import { betterAuth } from "better-auth";
-import { emailOTP } from "better-auth/plugins/email-otp";
+import {
+  hash,
+  listed,
+  localDemo,
+  sessionCookie,
+  sessionDigest,
+} from "./access";
+import { hostAuth, manageHosts, ownerId } from "./hosts";
 import { Room } from "./room";
 import { boardIdPattern, day } from "../src/shared";
 export { Room };
@@ -9,21 +15,12 @@ export interface Env {
   DB: D1Database;
   ROOMS: DurableObjectNamespace<Room>;
   APP_ORIGIN: string;
-  HOST_EMAILS: string;
   BETTER_AUTH_SECRET: string;
+  HOST_KEY_HASH?: string;
   LOCAL_CODES?: string;
-  RESEND_API_KEY?: string;
-  EMAIL_FROM?: string;
 }
 import { failure, readBody } from "./http";
-import { approved, authorizeEmail, listed,reserveDelivery } from "./access";
 import { sweepDirectory } from "./expiry";
-const sendCodePath = "/api/auth/email-otp/send-verification-otp";
-const authPaths = [
-  "/api/auth/sign-in/email-otp",
-  sendCodePath,
-  "/api/auth/sign-out",
-];
 export default {
   async scheduled(_event: ScheduledController, env: Env) {
     await sweepDirectory(env.DB, Date.now());
@@ -59,111 +56,62 @@ async function route(
     return failure("Unsupported method", 405);
   const body = post ? await readBody(request) : {};
   if (body instanceof Response) return body;
-  const local =
-    env.LOCAL_CODES === "true" && url.origin === "http://127.0.0.1:8787";
-  let code: string | undefined;
-  let deliveryAccepted = false;
-  const auth = betterAuth({
-    database: env.DB,
-    baseURL: env.APP_ORIGIN,
-    secret: env.BETTER_AUTH_SECRET,
-    advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
-    rateLimit: { enabled: !local, storage: "database" },
-    plugins: [
-      emailOTP({
-        storeOTP: "hashed",
-        async sendVerificationOTP({ email, otp, type }) {
-          if (type !== "sign-in") throw Error("Invalid flow");
-          if (local) {
-            code = otp;
-            return;
-          }
-          if (!env.RESEND_API_KEY || !env.EMAIL_FROM) {
-            console.error("ShareDraw email configuration is incomplete");
-            throw Error("Missing mail configuration");
-          }
-          const result = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-              Authorization: "Bearer " + env.RESEND_API_KEY,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              from: env.EMAIL_FROM,
-              to: [email],
-              subject: "Your ShareDraw sign-in code",
-              text:
-                "Use " +
-                otp +
-                " to sign in to ShareDraw. This code expires in five minutes.",
-            }),
-          });
-          if (!result.ok) {
-            console.error("ShareDraw email request rejected by Resend", {
-              status: result.status,
-            });
-            throw Error("Email delivery failed");
-          }
-          deliveryAccepted = true;
-        },
-      }),
-    ],
-  });
-  if (authPaths.includes(path) && post) {
-    if (path !== "/api/auth/sign-out") {
-      const email = await authorizeEmail(
-        env,
-        local,
-        request.headers.get("CF-Connecting-IP") ?? "unknown",
-        body,
-      );
-      if (email instanceof Response) return email;
-      if (!local && path === sendCodePath) {
-        if (body.type !== "sign-in") return failure("Unsupported sign-in method.");
-        if (!(await reserveDelivery(env.DB, email, env.BETTER_AUTH_SECRET, Date.now()))) {
-          return failure("A code was recently requested. Wait before requesting another.", 429);
-        }
-      }
-      delete body.boardId;
-      delete body.invite;
-      body.email = email;
-    }
-    const res = await auth.handler(
-      new Request(request, { body: JSON.stringify(body) }),
+  const auth = hostAuth(env);
+  const joining = path.match(/^\/api\/boards\/([^/]+)\/join$/);
+  if (path === "/api/auth/host" || joining) {
+    if (!post) return failure("Unsupported method", 405);
+    const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+    if (!(await env.AUTH_LIMIT.limit({ key: ip })).success)
+      return failure("Too many attempts. Try again in a minute.", 429);
+    if (!joining)
+      return auth.handler(new Request(request, { body: JSON.stringify(body) }));
+    const id = joining[1];
+    if (!boardIdPattern.test(id) || !(await listed(env.DB, id)))
+      return failure("Board unavailable or expired.", 404);
+    // Only the browser receives the raw credential. The room stores its digest.
+    const token = crypto.randomUUID();
+    const result = await env.ROOMS.getByName(id).redeem(
+      body.code,
+      body.name,
+      await hash(token),
     );
-    // Better Auth can return success after its email callback throws.
-    if (path === sendCodePath && res.ok && !local && !deliveryAccepted) {
-      return failure("The sign-in email could not be sent. Try again in a minute.", 502);
-    }
-    return local && code && res.ok ? Response.json({ code }) : res;
+    if (result.error) return failure(result.error, 403);
+    return Response.json(
+      { ok: true },
+      { headers: { "Set-Cookie": sessionCookie(env, token, id) } },
+    );
   }
+  if (path === "/api/auth/sign-out" && post)
+    return auth.handler(new Request(request, { body: "{}" }));
   const session = await auth.api.getSession({ headers: request.headers });
   const user = session?.user;
-  const host = !!user && approved(env, user.email);
+  const admin = user?.id === ownerId;
+  const host =
+    user &&
+    (admin ||
+      (await env.DB.prepare("SELECT 1 FROM hosts WHERE user_id=?")
+        .bind(user.id)
+        .first()))
+      ? user
+      : null;
   if (path === "/api/me")
-    return Response.json(
-      {
-        local,
-        user: user?.emailVerified ? { email: user.email, host } : null,
-      },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  if (!user?.emailVerified) return failure("Sign in again.", 401);
-  const identity = {
-    id: user.id,
-    email: user.email.toLowerCase(),
-    until: session!.session.expiresAt.getTime(),
-  };
+    return Response.json({
+      local: localDemo(env),
+      user: host ? { name: host.name, admin } : null,
+    });
+  if (path === "/api/hosts") {
+    if (!admin) return failure("Owner access required.", 403);
+    return manageHosts(env.DB, post ? body : undefined);
+  }
   if (path === "/api/boards") {
-    if (!host)
-      return failure("Only approved interviewers can create boards.", 403);
+    if (!host) return failure("Sign in as the host to manage boards.", 401);
     if (!post)
       return Response.json(
         (
           await env.DB.prepare(
             "SELECT id,title,created,expires FROM boards WHERE owner=? AND expires>? ORDER BY created DESC",
           )
-            .bind(user.id, Date.now())
+            .bind(host.id, Date.now())
             .all()
         ).results,
       );
@@ -177,7 +125,11 @@ async function route(
     const room = env.ROOMS.getByName(id);
     await room.initialize(
       { id, title, created, expires },
-      identity,
+      {
+        id: host.id,
+        name: host.name,
+        until: session!.session.expiresAt.getTime(),
+      },
       String(body.prompt ?? "").slice(0, 2000),
       String(body.tasks ?? "")
         .split("\n")
@@ -186,7 +138,7 @@ async function route(
         .slice(0, 12),
     );
     await env.DB.prepare("INSERT INTO boards VALUES(?,?,?,?,?)")
-      .bind(id, user.id, title, created, expires)
+      .bind(id, host.id, title, created, expires)
       .run();
     return Response.json({ id });
   }
@@ -201,6 +153,14 @@ async function route(
     request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
   )
     return failure("Missing upgrade", 426);
+  const guest = await sessionDigest(request, env, id);
+  if (!host && !guest) {
+    if (action === "member") return Response.json({ member: false });
+    return failure("Join the board first.", 401);
+  }
+  const identity = guest
+    ? { id: guest, until: Date.now() + 7 * day }
+    : { id: host!.id, until: session!.session.expiresAt.getTime() };
   if (!(await listed(env.DB, id)))
     return failure("Board unavailable or expired.", 404);
   // Rebuild the internal request so the browser cannot supply identity headers.

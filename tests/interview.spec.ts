@@ -1,24 +1,27 @@
 import { test, expect, type Page } from "@playwright/test";
-async function login(page: Page, email: string, url = "/") {
-  page.on("pageerror", (e) => console.error(e.message));
-  page.on("response", (r) => {
-    if (r.status() >= 400) console.log(r.status(), r.url());
-  });
-  await page.goto(url);
-  await page.getByLabel("Email address").fill(email);
-  await page.getByText("Send code").click();
-  const code = await page.locator(".notice strong").innerText();
-  await page.getByLabel("Sign-in code").fill(code);
-  await page.getByRole("button", { name: "Sign in" }).click();
+async function login(
+  page: Page,
+  name = "Owner",
+  invitation?: { url: string; code: string },
+) {
+  await page.goto(invitation?.url ?? "/");
+  if (invitation) {
+    await page.getByLabel("Your name").fill(name);
+    await page.getByLabel("Invitation code").fill(invitation.code);
+    await page.getByText("Join board").click();
+  } else {
+    await page.getByLabel("Host key").fill("local-demo");
+    await page.getByRole("button", { name: "Sign in" }).click();
+  }
 }
-async function invite(page: Page, email: string, role: string) {
+async function invite(page: Page, role: string) {
   await page.getByRole("button", { name: "Invite" }).click();
-  await page.getByLabel("Recipient email").fill(email);
   await page.getByLabel("Permission").selectOption(role);
-  await page.getByText("Create link").click();
-  const url = await page.getByLabel("Invitation link").inputValue();
+  await page.getByText("Create code").click();
+  const url = await page.getByLabel("Board link").inputValue();
+  const code = await page.getByLabel("Invitation code").inputValue();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  return url;
+  return { url, code };
 }
 async function ready(page: Page, role: string) {
   await expect(page.locator(".role")).toHaveText(role);
@@ -62,17 +65,17 @@ test("host, editor and viewer share a persistent room", async ({
   const editorContext = await browser.newContext();
   const editor = await editorContext.newPage(),
     viewer = await browser.newPage();
-  await login(host, "host@example.com");
+  await login(host);
   await host.getByText("Use example").click();
   await host.getByText("Create board").click();
   await ready(host, "host");
-  const candidate = await invite(host, "alex@example.com", "editor");
-  const observer = await invite(host, "sam@example.com", "viewer");
+  const candidate = await invite(host, "editor");
+  const observer = await invite(host, "viewer");
   await Promise.all([
-    login(editor, "alex@example.com", candidate),
-    login(viewer, "sam@example.com", observer),
+    login(editor, "Alex", candidate),
+    login(viewer, "Sam", observer),
   ]);
-  for (const p of [editor, viewer]) await p.getByText("Join board").click();
+
   await ready(editor, "editor");
   await ready(viewer, "viewer");
   await expect(viewer.getByText("API server")).toHaveCount(0);
@@ -122,8 +125,7 @@ test("host, editor and viewer share a persistent room", async ({
   await host.setViewportSize({ width: 1280, height: 720 });
   await expect(host.locator(".status")).toBeVisible();
   await editor.goto("about:blank");
-  await editor.goto(candidate);
-  await editor.getByText("Join board").click();
+  await editor.goto(candidate.url);
   await ready(editor, "editor");
   await editor.reload();
   await ready(editor, "editor");
@@ -137,7 +139,7 @@ test("host, editor and viewer share a persistent room", async ({
   await tab.goto(editor.url());
   await ready(tab, "editor");
   await host.getByRole("button", { name: "Invite" }).click();
-  await host.getByLabel("Role for alex@example.com").selectOption("viewer");
+  await host.getByLabel("Role for Alex").selectOption("viewer");
   await ready(editor, "viewer");
   await ready(tab, "viewer");
   await tab.close();
@@ -150,7 +152,7 @@ test("host, editor and viewer share a persistent room", async ({
   await viewer.close();
 });
 
-test("a verified guest cannot create boards, reuse invitations or manage access", async ({
+test("a guest cannot create boards, reuse invitations or manage access", async ({
   request,
   browser,
 }) => {
@@ -159,25 +161,9 @@ test("a verified guest cannot create boards, reuse invitations or manage access"
     other = await browser.newContext();
   const post = (client: typeof request, path: string, data = {}) =>
     client.post(root + "/api/" + path, { headers: { Origin: root }, data });
-  async function signin(client: typeof request, email: string) {
-    const { code } = await (
-      await post(client, "auth/email-otp/send-verification-otp", {
-        email,
-        type: "sign-in",
-      })
-    ).json();
-    expect(
-      (
-        await post(client, "auth/sign-in/email-otp", { email, otp: code })
-      ).status(),
-    ).toBe(200);
-  }
-  await signin(request, "host@example.com");
-  await signin(guest.request, "dev@example.com");
-  await signin(other.request, "wrong@example.com");
   expect(
-    (await post(guest.request, "boards", { title: "Unauthorized" })).status(),
-  ).toBe(403);
+    (await post(request, "auth/host", { key: "local-demo" })).status(),
+  ).toBe(200);
   const { id } = await (
     await post(request, "boards", { title: "Access test" })
   ).json();
@@ -186,20 +172,38 @@ test("a verified guest cannot create boards, reuse invitations or manage access"
   expect(
     (await (await request.get(root + "/api/" + path + "people")).json()).shots,
   ).toHaveLength(0);
-  const { secret } = await (
-    await post(request, path + "invite", {
-      email: "dev@example.com",
-      role: "viewer",
-    })
+  const { code, id: grantId } = await (
+    await post(request, path + "invite", { role: "viewer" })
   ).json();
-  expect((await post(other.request, path + "join", { secret })).status()).toBe(
-    403,
-  );
+  const details = { code, name: "Alex", role: "host" };
+  expect(
+    (
+      await post(other.request, path + "join", { ...details, code: "1234" })
+    ).status(),
+  ).toBe(403);
+  expect(
+    (
+      await post(other.request, path + "join", { ...details, name: "Owner" })
+    ).status(),
+  ).toBe(403);
   const attempts = await Promise.all(
-    [1, 2].map(() => post(guest.request, path + "join", { secret })),
+    [1, 2].map(() => post(guest.request, path + "join", details)),
   );
   expect(attempts.map((r) => r.status()).sort()).toEqual([200, 403]);
-  expect((await post(guest.request,path+"renew",{peer:"gone"})).status()).toBe(409)
+  expect((await post(other.request, path + "join", details)).status()).toBe(
+    403,
+  );
+  expect(
+    (await post(guest.request, "boards", { title: "Unauthorized" })).status(),
+  ).toBe(401);
+  expect(
+    (
+      await post(guest.request, "hosts", { action: "add", name: "Eve" })
+    ).status(),
+  ).toBe(403);
+  expect(
+    (await post(guest.request, path + "renew", { peer: "gone" })).status(),
+  ).toBe(409);
   for (const op of [
     "invite",
     "access",
@@ -218,12 +222,12 @@ test("a verified guest cannot create boards, reuse invitations or manage access"
   expect(
     (
       await post(request, path + "access", {
-        email: "dev@example.com",
+        id: grantId,
         role: "remove",
       })
     ).status(),
   ).toBe(200);
-  expect((await post(guest.request, path + "join", { secret })).status()).toBe(
+  expect((await post(guest.request, path + "join", details)).status()).toBe(
     403,
   );
   await guest.close();
@@ -255,7 +259,7 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
       }
     };
   });
-  await login(page, "host@example.com");
+  await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
   await ready(page, "host");
@@ -315,7 +319,7 @@ test("repeated disconnects before a write stop at the retry limit and retain loc
       }
     };
   });
-  await login(page, "host@example.com");
+  await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
   await ready(page, "host");
@@ -333,11 +337,11 @@ test("a viewer detects a silent connection and rejoins the latest scene", async 
   browser,
   page: host,
 }) => {
-  await login(host, "host@example.com");
+  await login(host);
   await host.getByText("Use example").click();
   await host.getByText("Create board").click();
   await ready(host, "host");
-  const link = await invite(host, "watch@example.com", "viewer");
+  const link = await invite(host, "viewer");
   const viewer = await browser.newPage();
   await viewer.clock.install();
   await viewer.addInitScript(() => {
@@ -358,8 +362,8 @@ test("a viewer detects a silent connection and rejoins the latest scene", async 
       }
     };
   });
-  await login(viewer, "watch@example.com", link);
-  await viewer.getByText("Join board").click();
+  await login(viewer, "Watch", link);
+
   await ready(viewer, "viewer");
   const old = await viewer.locator("body").getAttribute("data-peer");
   await host.getByText("Redirect flow").click();
@@ -375,7 +379,22 @@ test("a viewer detects a silent connection and rejoins the latest scene", async 
 test("a rejected session renewal stops reconnecting while an expired socket is replaced", async ({
   page,
 }) => {
-  await page.clock.install();
+  // Trigger the renewal independently of the idle heartbeat and its timeout.
+  await page.addInitScript(() => {
+    const schedule = window.setInterval.bind(window);
+    window.setInterval = ((
+      fn: TimerHandler,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (ms === 240000) Object.assign(window, { renewSession: fn });
+      return schedule(fn, ms, ...args);
+    }) as typeof window.setInterval;
+  });
+  const renew = () =>
+    page.evaluate(() =>
+      (window as unknown as Window & { renewSession: () => void }).renewSession(),
+    );
   let connections = 0,
     renewals = 0;
   page.on("websocket", (ws) => {
@@ -387,15 +406,40 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
       json: { error: "Expired" },
     }),
   );
-  await login(page, "host@example.com");
+  await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
   await ready(page, "host");
-  await page.clock.fastForward(241000);
+  await renew();
   await expect.poll(() => connections).toBe(2);
   await ready(page, "host");
-  await page.clock.fastForward(241000);
+  await renew();
   await expect(page.getByRole("alert")).toBeVisible();
-  await page.clock.fastForward(30000);
+  expect(renewals).toBe(2);
+  await renew();
+  expect(renewals).toBe(2);
   expect(connections).toBe(2);
+});
+
+test("owner can issue and revoke a private host key", async ({
+  page,
+  browser,
+}) => {
+  await login(page);
+  await page.getByText("Manage hosts").click();
+  await page.getByLabel("Host name").fill("Jordan");
+  await page.getByText("Add host").click();
+  const key = await page.getByLabel("New host key").inputValue();
+  const jordan = await browser.newPage();
+  await jordan.goto("/");
+  await jordan.getByLabel("Host key").fill(key);
+  await jordan.getByRole("button", { name: "Sign in" }).click();
+  await expect(jordan.getByText("Your boards")).toBeVisible();
+  await expect(jordan.getByText("Manage hosts")).toHaveCount(0);
+  page.once("dialog", (d) => d.accept());
+  await page.getByText("Revoke", { exact: true }).click();
+  await expect(page.getByText("Jordan", { exact: true })).toHaveCount(0);
+  await jordan.reload();
+  await expect(jordan.getByLabel("Host key")).toBeVisible();
+  await jordan.close();
 });

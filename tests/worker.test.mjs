@@ -2,7 +2,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 // The harness is loaded only into an isolated Miniflare instance. It invokes
 // the actual alarm and scheduled handlers, with no test routes in the bundle.
@@ -11,7 +11,7 @@ import worker, {Room} from "./index.js";
 export class LocalRoom extends Room {
  async exerciseExpiry(){
    const now=Date.now()
-   await this.initialize({id:"old",title:"Private",created:now,expires:now+60000},{id:"test",email:"test@example.com"},"interview",[])
+   await this.initialize({id:"old",title:"Private",created:now,expires:now+60000},{id:"test",name:"Test"},"interview",[])
    const storage=this.ctx.storage
    storage.sql.exec("UPDATE meta SET value=json_set(value,'$.board.expires',0)")
    const remove=storage.deleteAll.bind(storage)
@@ -33,10 +33,9 @@ export default {
  }
 }
 `;
-test("hosted Worker gates OTP delivery, rejects foreign origins, and expires data independently", async (t) => {
-  const origin = "https://board.example.com",
-    deliveries = [];
-  let rejectDelivery = false;
+test("host registration, key replacement, revocation and room cleanup", async (t) => {
+  const origin = "https://board.example.com";
+  const key = randomBytes(32).toString("hex");
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: [
@@ -51,21 +50,13 @@ test("hosted Worker gates OTP delivery, rejects foreign origins, and expires dat
       compatibilityFlags: ["nodejs_compat"],
       bindings: {
         APP_ORIGIN: origin,
-        HOST_EMAILS: "host@example.com",
+        HOST_KEY_HASH: createHash("sha256").update(key).digest("hex"),
         BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
-        EMAIL_FROM: "test@example.com",
-        RESEND_API_KEY: "fake",
       },
       d1Databases: ["DB"],
       durableObjects: { ROOMS: { className: "LocalRoom", useSQLite: true } },
       ratelimits: {
         AUTH_LIMIT: { namespace_id: "8317", simple: { limit: 30, period: 60 } },
-      },
-      outboundService: async (req) => {
-        assert.equal(req.url, "https://api.resend.com/emails");
-        deliveries.push(await req.json());
-        if (rejectDelivery) return Response.json({}, { status: 403 });
-        return Response.json({ id: "mock" });
       },
     }),
   );
@@ -77,54 +68,86 @@ test("hosted Worker gates OTP delivery, rejects foreign origins, and expires dat
       .filter((s) => s.trim()))
       await db.prepare(statement).run();
   }
-  const send = (email, ip, source = origin) =>
-    mf.dispatchFetch(origin + "/api/auth/email-otp/send-verification-otp", {
+  const post = (path, body, cookie = "", source = origin) =>
+    mf.dispatchFetch(origin + "/api/" + path, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Origin: source,
-        "CF-Connecting-IP": ip,
-      },
-      body: JSON.stringify({ email, type: "sign-in" }),
-    });
-  const host = "host@example.com";
-  assert.equal(
-    (await send(host, "192.0.2.1", "https://elsewhere.example.com")).status,
-    403,
-  );
-  assert.equal((await send("other@example.com", "192.0.2.1")).status, 403);
-  assert.equal(deliveries.length, 0);
-  const results = await Promise.all([
-    send(host, "192.0.2.1"),
-    send(host.toUpperCase(), "192.0.2.2"),
-  ]);
-  assert.deepEqual(results.map((r) => r.status).sort(), [200, 429]);
-  assert.equal(deliveries.length, 1);
-  const ok = results.find((r) => r.ok);
-  assert.equal(ok.headers.get("cache-control"), "no-store");
-  assert.equal((await ok.json()).code, undefined);
-  const otp = deliveries[0].text.match(/[0-9]{6}/)[0];
-  const signin = await mf.dispatchFetch(
-    origin + "/api/auth/sign-in/email-otp",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Origin: origin,
+        Cookie: cookie,
         "CF-Connecting-IP": "192.0.2.1",
       },
-      body: JSON.stringify({ email: host, otp }),
-    },
+      body: JSON.stringify(body),
+    });
+  const login = async (key) => {
+    const r = await post("auth/host", { key });
+    assert.equal(r.status, 200);
+    const cookie = r.headers.get("set-cookie");
+    assert.match(cookie, /HttpOnly/i);
+    assert.match(cookie, /Secure/i);
+    return cookie.split(";")[0];
+  };
+  assert.equal(
+    (await post("auth/host", { key }, "", "https://other.example.com")).status,
+    403,
   );
-  assert.equal(signin.status, 200);
-  assert.ok(signin.headers.get("set-cookie")?.includes("HttpOnly"));
-  await db.prepare("UPDATE otp_delivery SET last_send=0,window_start=0").run();
-  rejectDelivery = true;
-  const rejected = await send(host, "192.0.2.3");
-  assert.equal(rejected.status, 502);
-  assert.match((await rejected.json()).error, /could not be sent/);
-  assert.equal((await send(host, "192.0.2.4")).status, 429);
-  await db.prepare("UPDATE otp_delivery SET last_send=0,window_start=0").run();
+  assert.equal((await post("auth/host", { key: "local-demo" })).status, 403);
+  const owner = await login(key);
+  const add = { action: "add", name: "Alex" };
+  const created = await (await post("hosts", add, owner)).json();
+  assert.ok(created.key);
+  assert.equal((await post("hosts", add, owner)).status, 409);
+  const host = await login(created.key);
+  assert.equal((await post("hosts", add, host)).status, 403);
+  const { id } = await (
+    await post("boards", { title: "Private" }, host)
+  ).json();
+  assert.ok(id);
+  assert.equal(
+    (await post("boards/" + id + "/invite", { role: "viewer" }, owner)).status,
+    403,
+  );
+  const hosts = await (
+    await mf.dispatchFetch(origin + "/api/hosts", {
+      headers: { Cookie: owner },
+    })
+  ).json();
+  assert.equal(hosts.length, 1);
+  assert.equal(hosts[0].key, undefined);
+  const target = hosts[0].id;
+  const rotated = await (
+    await post("hosts", { id: target, action: "rotate" }, owner)
+  ).json();
+  assert.equal((await post("auth/host", { key: created.key })).status, 403);
+  assert.equal(
+    (await post("boards", { title: "Old session" }, host)).status,
+    401,
+  );
+  const newCookie = await login(rotated.key);
+  assert.equal(
+    (await post("boards/" + id + "/invite", { role: "editor" }, newCookie))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await post("hosts", { action: "revoke", id: target }, owner)).status,
+    200,
+  );
+  assert.equal((await post("auth/host", { key: rotated.key })).status, 403);
+  assert.equal(
+    (await post("boards", { title: "Revoked" }, newCookie)).status,
+    401,
+  );
+  assert.equal(
+    (
+      await post("boards/" + id + "/join", {
+        name: "Guest",
+        code: "AAAA-BBBB-CCCC",
+      })
+    ).status,
+    404,
+  );
+  await db.prepare("DELETE FROM boards").run();
   await db
     .prepare(
       "INSERT INTO boards VALUES('old','host','old',0,1),('active','host','new',0,9999999999999)",

@@ -239,3 +239,7 @@ dialog input {
     position: relative;
   }
 }
+dialog .invite-code {
+  font: 600 18px ui-monospace, monospace;
+  letter-spacing: .08em;
+}

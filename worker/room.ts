@@ -1,3 +1,4 @@
+import { hash, inviteCode, normalizeCode, displayName } from "./access";
 import { handleAlarm } from "./expiry";
 import { PATCH_LIMIT, patchBytes } from "../src/sync";
 import { Scene } from "./scene";
@@ -15,24 +16,18 @@ import {
   type Person,
   day,
 } from "../src/shared";
-type Actor = { id: string; email: string; until: number };
+type Actor = { id: string; until: number };
 type Connection = { user: string; peer: Peer; until: number };
 import { type Shape, parsePatch } from "./shapes";
 type Grant = {
-  email: string;
+  id: string;
+  name: string;
   role: Role;
   user?: string;
   digest?: string;
   expires?: number;
 };
 type State = { board: Board; brief: Brief; grants: Grant[] };
-const hash = async (s: string) =>
-  Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)),
-    ),
-    (b) => b.toString(16).padStart(2, "0"),
-  ).join("");
 const attachment = (ws: WebSocket): Connection => ws.deserializeAttachment();
 export class Room extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
@@ -67,7 +62,7 @@ export class Room extends DurableObject<Env> {
   }
   async initialize(
     board: Board,
-    owner: Actor,
+    owner: Actor & { name: string },
     prompt: string,
     tasks: string[],
   ) {
@@ -84,7 +79,14 @@ export class Room extends DurableObject<Env> {
         elapsed: 0,
         closed: false,
       },
-      grants: [{ user: owner.id, email: owner.email, role: "host" }],
+      grants: [
+        {
+          id: crypto.randomUUID(),
+          user: owner.id,
+          name: owner.name,
+          role: "host",
+        },
+      ],
     });
     await this.ctx.storage.setAlarm(board.expires);
   }
@@ -111,20 +113,40 @@ export class Room extends DurableObject<Env> {
       if (attachment(ws).user === user)
         this.closePeer(ws, code, "Access changed");
   }
-  async maySignIn(email: string, secret: string) {
-    const digest = secret ? await hash(secret) : null;
+  async redeem(
+    code: unknown,
+    display: unknown,
+    user: string,
+  ): Promise<{ error?: string }> {
+    const name = displayName(display);
+    if (!name) return { error: "Enter a name of up to 40 characters." };
+    const normalized = normalizeCode(code);
+    if (!/^[A-HJ-NP-Z2-9]{12}$/.test(normalized))
+      return { error: "Check your invitation code." };
+    const digest = await hash(normalized);
+    // Read, consume and persist the grant without yielding to a concurrent join.
     const s = this.state(),
       now = Date.now();
-    return (
-      !!s &&
-      s.board.expires > now &&
-      s.grants.some(
-        (g) =>
-          g.email === email &&
-          (!!g.user ||
-            (!s.brief.closed && g.digest === digest && (g.expires ?? 0) > now)),
-      )
+    const grant = s?.grants.find(
+      (g) => g.digest === digest && !g.user && (g.expires ?? 0) > now,
     );
+    if (!s || s.board.expires <= now || s.brief.closed || !grant)
+      return {
+        error:
+          "This code is invalid, expired or already used. Ask the host for a new one.",
+      };
+    if (
+      s.grants.some(
+        (g) => g.user && g.name.toLowerCase() === name.toLowerCase(),
+      )
+    )
+      return { error: "That name is taken. Choose another display name." };
+    grant.user = user;
+    grant.name = name;
+    delete grant.digest;
+    delete grant.expires;
+    this.save(s);
+    return {};
   }
   async fetch(req: Request) {
     const actor: Actor = JSON.parse(
@@ -133,14 +155,8 @@ export class Room extends DurableObject<Env> {
     const action = new URL(req.url).pathname.slice(1);
     const body =
       req.method === "POST" ? await req.json<Record<string, unknown>>() : {};
-    const secret =
-      action === "invite"
-        ? crypto.randomUUID() + crypto.randomUUID()
-        : String(body.secret ?? "");
-    // All async parsing and hashing precedes the single synchronous membership decision.
-    const digest = ["invite", "join"].includes(action)
-      ? await hash(secret)
-      : "";
+    const secret = action === "invite" ? inviteCode() : "";
+    const digest = secret ? await hash(secret) : "";
     const s = this.state(),
       now = Date.now();
     if (!s || s.board.expires <= now)
@@ -148,9 +164,8 @@ export class Room extends DurableObject<Env> {
     const { grants, brief } = s;
     const me = grants.find((g) => g.user === actor.id);
     if (action === "member") return Response.json({ member: !!me });
-    if (action === "join") return this.join(s, actor, digest, now);
     if (!me) return failure("You no longer have access.", 403);
-    if (action === "live") return this.openRoom(s, actor, me.role, now);
+    if (action === "live") return this.openRoom(s, actor, me, now);
     if (action === "renew") {
       const socket = this.ctx.getWebSockets().find((ws) => {
         const c = attachment(ws);
@@ -215,33 +230,12 @@ export class Room extends DurableObject<Env> {
     this.broadcast({ type: "brief", brief: s.brief });
     return Response.json({ ok: true });
   }
-  private join(s: State, actor: Actor, digest: string, now: number) {
-    const { grants, brief } = s;
-    const invite = grants.find(
-      (g) =>
-        g.digest === digest &&
-        g.email === actor.email &&
-        (g.expires ?? 0) > now,
-    );
-    if (!invite || brief.closed)
-      return failure(
-        "This invitation has expired, was used, or belongs to a different email.",
-        403,
-      );
-    Object.assign(invite, {
-      user: actor.id,
-      digest: undefined,
-      expires: undefined,
-    });
-    this.save(s);
-    return Response.json({ ok: true });
-  }
-  private async openRoom(s: State, actor: Actor, role: Role, now: number) {
+  private async openRoom(s: State, actor: Actor, grant: Grant, now: number) {
     const [client, ws] = Object.values(new WebSocketPair());
     const peer = {
       id: crypto.randomUUID(),
-      name: actor.email.split("@")[0],
-      role,
+      name: grant.name,
+      role: grant.role,
     };
     const until = Math.min(actor.until, now + 5 * 60_000);
     ws.serializeAttachment({ user: actor.id, peer, until });
@@ -267,7 +261,7 @@ export class Room extends DurableObject<Env> {
   private directory(grants: Grant[], now: number) {
     const people: Person[] = grants
       .filter((g) => g.user || (g.expires ?? 0) > now)
-      .map((g) => ({ email: g.email, role: g.role, pending: !g.user }));
+      .map((g) => ({ id: g.id, name: g.name, role: g.role, pending: !g.user }));
     return Response.json({
       people,
       shots: this.sql
@@ -285,27 +279,22 @@ export class Room extends DurableObject<Env> {
     secret: string,
   ) {
     const { grants, brief } = s;
-    const email = String(body.email ?? "")
-        .trim()
-        .toLowerCase(),
-      role = body.role;
-    const target = grants.find((g) => g.email === email);
+    const role = body.role;
+    const target = grants.find((g) => g.id === body.id);
     if (action === "invite") {
-      if (
-        brief.closed ||
-        target?.user ||
-        !/^\S+@\S+\.\S+$/.test(email) ||
-        email.length > 254 ||
-        (role !== "viewer" && role !== "editor")
-      )
-        return failure("Check the address and existing access.");
-      s.grants = grants.filter(
-        (g) => g.email !== email && (g.user || (g.expires ?? 0) > now),
-      );
+      if (brief.closed || (role !== "viewer" && role !== "editor"))
+        return failure("Choose a role for an open interview.");
+      s.grants = grants.filter((g) => g.user || (g.expires ?? 0) > now);
       if (s.grants.length >= 32) return failure("Room is full.");
-      s.grants.push({ email, role, digest, expires: now + day });
+      const id = crypto.randomUUID();
+      const name = "Invite " + id.slice(0, 6);
+      s.grants.push({ id, name, role, digest, expires: now + day });
       this.save(s);
-      return Response.json({ secret });
+      return Response.json({
+        code: secret.match(/.{4}/g)!.join("-"),
+        id,
+        name,
+      });
     } else if (action === "access" && target && target !== me) {
       if (role === "remove") s.grants = grants.filter((g) => g !== target);
       else if (role === "editor" || role === "viewer") target.role = role;

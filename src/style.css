@@ -301,3 +301,10 @@
     }
   }
 }
+dialog.hosts {
+  width: min(480px, 95vw);
+}
+.hosts::backdrop { background: #172e2655; }
+.hosts input { width: 100%; }
+.host-entry { overflow-wrap: anywhere; border-top: 1px solid var(--line); padding: 6px 0; }
+.host-entry button { padding-inline: 5px; }

@@ -4,14 +4,14 @@ import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 type Results = {
   me: { user: User | null; local: boolean };
   boards: Board[];
-  "auth/email-otp/send-verification-otp": { code?: string };
-  "auth/sign-in/email-otp": unknown;
+  "auth/host": unknown;
+  hosts: { id: string; name: string }[];
   "auth/sign-out": unknown;
 };
 type RoomResults = {
   member: { member: boolean };
   people: { people: Person[]; shots: Snapshot[] };
-  invite: { secret: string };
+  invite: { code: string; id: string; name: string };
   download: ExcalidrawElement[];
 };
 export class ApiError extends Error {
@@ -42,6 +42,10 @@ async function request<T>(path: string, body?: object): Promise<T> {
   }
   return data as T;
 }
+export function api(
+  path: "hosts",
+  body: object,
+): Promise<{ name?: string; key?: string }>;
 export function api(path: "boards", body: object): Promise<{ id: string }>;
 export function api<K extends keyof Results>(
   path: K,
@@ -57,5 +61,3 @@ export const boardApi = <K extends RoomAction>(path: K, body?: object) =>
     "boards/" + boardId + "/" + path,
     body,
   );
-export const invite = location.hash.slice(1);
-if (invite) history.replaceState(null, "", location.pathname);
