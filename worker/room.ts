@@ -1,5 +1,5 @@
 import { hash, inviteCode, normalizeCode, displayName } from "./access";
-import { handleAlarm } from "./expiry";
+import { handleAlarm, hasConnectionSlot, scheduleEarlier } from "./expiry";
 import { PATCH_LIMIT, patchBytes } from "../src/sync";
 import { Scene } from "./scene";
 import { DurableObject } from "cloudflare:workers";
@@ -16,7 +16,7 @@ import {
   type Person,
   day,
 } from "../src/shared";
-type Actor = { id: string; until: number; owner?: boolean; name?: string };
+type Actor = { id: string; until: number };
 type Connection = { user: string; peer: Peer; until: number };
 import { type Shape, parsePatch } from "./shapes";
 type Grant = {
@@ -97,6 +97,19 @@ export class Room extends DurableObject<Env> {
     if (board.expires !== Number.MAX_SAFE_INTEGER)
       await this.ctx.storage.setAlarm(board.expires);
   }
+  // Retrying after a lost response must preserve invitations issued since the claim.
+  async claim(owner: string, name: string) {
+    const s = this.state();
+    if (!s || s.board.expires <= Date.now()) return false;
+    if (s.grants.some((g) => g.role === "host" && g.user === owner))
+      return true;
+    s.grants = [{ id: crypto.randomUUID(), user: owner, name, role: "host" }];
+    this.save(s);
+    for (const ws of this.ctx.getWebSockets())
+      this.closePeer(ws, 4003, "Board claimed");
+    await this.ctx.storage.sync();
+    return true;
+  }
   async erase() {
     const s = this.state();
     if (!s) return;
@@ -112,7 +125,10 @@ export class Room extends DurableObject<Env> {
     this.save(s);
     await this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
-      await this.schedule(Math.min(now + 30000, s.board.expires));
+      await scheduleEarlier(
+        this.ctx.storage,
+        Math.min(now + 30000, s.board.expires),
+      );
       const db = this.env.DB;
       const members = s.grants.filter((g) => g.user && g.role !== "host");
       try {
@@ -138,10 +154,6 @@ export class Room extends DurableObject<Env> {
       }
     });
   }
-  private async schedule(at: number) {
-    const alarm = await this.ctx.storage.getAlarm();
-    if (!alarm || alarm > at) await this.ctx.storage.setAlarm(at);
-  }
   private modified(s: State) {
     // Coalesce drawing traffic into a single directory write per five seconds.
     const pending = s.modified;
@@ -150,7 +162,10 @@ export class Room extends DurableObject<Env> {
     if (pending) return;
 
     this.ctx.waitUntil(
-      this.schedule(Math.min(s.modified + 5000, s.board.expires)),
+      scheduleEarlier(
+        this.ctx.storage,
+        Math.min(s.modified + 5000, s.board.expires),
+      ),
     );
   }
   private broadcast(data: RoomEvent<Shape>, skip?: WebSocket) {
@@ -237,23 +252,6 @@ export class Room extends DurableObject<Env> {
       now = Date.now();
     if (!s || s.board.expires <= now)
       return failure("Board unavailable or expired.", 404);
-    // A claimed room still has its original host grant. Retain its scene,
-    // brief and snapshots, and retire browser credentials and pending codes.
-    if (
-      actor.owner &&
-      !s.grants.some((g) => g.role === "host" && g.user === actor.id)
-    ) {
-      for (const g of s.grants) if (g.user) this.disconnect(g.user, 4003);
-      s.grants = [
-        {
-          id: crypto.randomUUID(),
-          user: actor.id,
-          name: actor.name!,
-          role: "host",
-        },
-      ];
-      this.save(s);
-    }
     const { grants, brief } = s;
     const me = grants.find((g) => g.user === actor.id);
     if (action === "member") return Response.json({ member: !!me });
@@ -326,13 +324,7 @@ export class Room extends DurableObject<Env> {
     return Response.json({ ok: true });
   }
   private async openRoom(s: State, actor: Actor, grant: Grant, now: number) {
-    const sockets = this.ctx
-      .getWebSockets()
-      .filter((ws) => ws.readyState === 1);
-    if (
-      sockets.length >= 64 ||
-      sockets.filter((ws) => attachment(ws).user === actor.id).length >= 5
-    )
+    if (!hasConnectionSlot(this.ctx.getWebSockets(), actor.id, now))
       return failure("Connection limit reached.", 429);
     const [client, ws] = Object.values(new WebSocketPair());
     const peer = {
@@ -357,7 +349,7 @@ export class Room extends DurableObject<Env> {
       } satisfies RoomEvent<Shape>),
     );
     this.presence();
-    await this.schedule(Math.min(until, s.board.expires));
+    await scheduleEarlier(this.ctx.storage, Math.min(until, s.board.expires));
     return new Response(null, { status: 101, webSocket: client });
   }
   private directory(grants: Grant[], now: number) {
@@ -542,7 +534,7 @@ export class Room extends DurableObject<Env> {
       // Re-read after the storage await so a retry never republishes stale grants.
       const pending = this.state();
       if (pending?.directoryPending) await this.updateDirectory(pending);
-      if (s.modified)
+      if (this.state()?.modified)
         await this.ctx.blockConcurrencyWhile(async () => {
           const current = this.state();
           if (!current?.modified) return;
@@ -555,7 +547,8 @@ export class Room extends DurableObject<Env> {
             delete current.modified;
             this.save(current);
           } catch {
-            await this.schedule(
+            await scheduleEarlier(
+              this.ctx.storage,
               Math.min(Date.now() + 30000, current.board.expires),
             );
           }

@@ -35,6 +35,13 @@ function Dialog({
   );
 }
 
+function pastedBoardId(input: string) {
+  if (boardIdPattern.test(input)) return input;
+  const url = URL.parse(input);
+  if (url?.origin !== location.origin) return "";
+  return url.pathname.match(/^\/board\/([^/]+)\/?$/)?.[1] ?? "";
+}
+
 export function Join() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,17 +49,22 @@ export function Join() {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const input = String(form.get("board") ?? "").trim();
-    const id =
-      boardId ||
-      (input.startsWith(location.origin + "/board/")
-        ? input.slice((location.origin + "/board/").length)
-        : input);
+    if (busy) return;
+    setError("");
+    const id = boardId || pastedBoardId(input);
     if (!boardIdPattern.test(id))
       return setError("Paste the board ID or a ShareDraw board link.");
     setBusy(true);
     try {
       const existing = !boardId && (await boardApi("member", {}, id)).member;
-      if (!existing) await boardApi("join", { code: form.get("code") }, id);
+      if (!existing) {
+        const code = String(form.get("code") ?? "").trim();
+        if (!code) {
+          setBusy(false);
+          return setError("Enter the access key from the board owner.");
+        }
+        await boardApi("join", { code }, id);
+      }
       location.assign("/board/" + id);
     } catch (e) {
       setBusy(false);
@@ -71,7 +83,7 @@ export function Join() {
         Access key
         <input
           name="code"
-          required
+          required={!!boardId}
           autoComplete="one-time-code"
           placeholder="XXXX-XXXX-XXXX"
           spellCheck={false}
@@ -162,16 +174,38 @@ function Create() {
 }
 
 function Claim() {
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(0);
   const [error, setError] = useState("");
   async function claim(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     try {
-      await api("claim", { key: new FormData(e.currentTarget).get("key") });
+      if (busy) return;
+      setError("");
+      setBusy(true);
+      const result = await api("claim", {
+        key: new FormData(e.currentTarget).get("key"),
+      });
+      if (result.pending) return setPending(result.pending);
       location.reload();
     } catch (e) {
+      setBusy(false);
       setError((e as Error).message);
     }
   }
+  if (pending)
+    return (
+      <>
+        <p role="status">
+          Your key was accepted. Boards still transferring will appear
+          automatically after cleanup. Refresh your dashboard later to see them.
+          Pending boards · {pending}
+        </p>
+        <button className="primary full" onClick={() => location.reload()}>
+          View boards
+        </button>
+      </>
+    );
   return (
     <form onSubmit={claim}>
       <p>
@@ -183,7 +217,9 @@ function Claim() {
         <input name="key" type="password" required autoComplete="off" />
       </label>
       {error && <p role="alert">{error}</p>}
-      <button className="primary full">Claim boards</button>
+      <button disabled={busy} className="primary full">
+        Claim boards
+      </button>
     </form>
   );
 }
@@ -196,6 +232,7 @@ const dialogs = {
 
 export function Home() {
   const [modal, setModal] = useState<keyof typeof dialogs>();
+  const [notice, setNotice] = useState("");
   const [boards, setBoards] = useState<BoardEntry[]>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -213,7 +250,11 @@ export function Home() {
     )
       return;
     try {
-      await boardApi("delete", {}, b.id);
+      const result = await boardApi("delete", {}, b.id);
+      if (result.pending)
+        setNotice(
+          "Board removed from the dashboard. The server will retry the remaining deletion steps.",
+        );
       setBoards((items) => items?.filter((item) => item.id !== b.id));
     } catch (e) {
       setError((e as Error).message);
@@ -282,6 +323,7 @@ export function Home() {
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       {list(true)}
       <h2>Shared with me</h2>
       {list(false)}

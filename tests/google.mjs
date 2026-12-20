@@ -28,7 +28,7 @@ export function mockGoogle() {
           iss: "https://accounts.google.com",
           iat: now,
           exp: now + 600,
-          email_verified: true,
+          email_verified: identity.email_verified ?? true,
         });
       const signature = sign(
         "RSA-SHA256",

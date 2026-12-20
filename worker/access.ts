@@ -32,10 +32,9 @@ export function localDemo(env: Env) {
   );
 }
 
-// Only pre-existing host identities can be claimed. The single conditional
-// update makes a key unusable once its boards have moved to a verified user.
-export async function claimBoards(env: Env, key: unknown, account: string) {
-  if (typeof key !== "string" || !key.trim() || key.length > 128) return 0;
+export async function legacyHost(env: Env, key: unknown) {
+  if (typeof key !== "string" || !key.trim() || key.length > 128)
+    return undefined;
   const digest = await hash(key.trim());
   const ownerHash = localDemo(env)
     ? await hash("local-demo")
@@ -48,11 +47,5 @@ export async function claimBoards(env: Env, key: unknown, account: string) {
             .bind(digest)
             .first<{ user_id: string }>()
         )?.user_id;
-  if (!previous) return 0;
-  const moved = await env.DB.prepare(
-    "UPDATE boards SET owner=? WHERE owner=? AND expires>?",
-  )
-    .bind(account, previous, Date.now())
-    .run();
-  return moved.meta.changes;
+  return previous;
 }

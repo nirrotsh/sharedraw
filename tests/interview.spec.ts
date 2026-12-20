@@ -489,7 +489,18 @@ test("dashboard supports manual join, cross-device access and owner deletion", a
   const device = await browser.newPage();
   await device.goto("/");
   await signIn(device, identity);
-  await device.getByRole("link", { name: /Persistent project/ }).click();
+  await expect(
+    device.getByRole("link", { name: /Persistent project/ }),
+  ).toBeVisible();
+  await device.getByRole("button", { name: "Join shared board" }).click();
+  const link = device.getByLabel("Board ID or link");
+  await link.fill(
+    "https://other.example/board/" + invitation.url.split("/").pop(),
+  );
+  await device.getByRole("button", { name: "Join board" }).click();
+  await expect(device.getByRole("alert")).toContainText("Paste the board ID");
+  await link.fill(invitation.url + "/?ref=message#section");
+  await device.getByRole("button", { name: "Join board" }).click();
   await ready(device, "editor");
   await page.getByTitle("Back to boards").click();
   page.once("dialog", (d) => d.accept());

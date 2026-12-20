@@ -10,6 +10,15 @@ import { createHash, randomBytes } from "node:crypto";
 const harness = `
 import worker, {Room} from "./index.js";
 export class LocalRoom extends Room {
+ legacyActive(){
+   return this.ctx.getWebSockets().some(ws=>ws.readyState===1)
+ }
+ async flushDirectory(){
+   await this.alarm()
+ }
+ async addLegacyEditor(){
+   this.ctx.storage.sql.exec("UPDATE meta SET value=json_insert(value,'$.grants[#]',json(?))",JSON.stringify({id:"legacy-grant",name:"Old editor",role:"editor",user:"legacy-editor"}))
+ }
  async expireInvitation(){
    this.ctx.storage.sql.exec("UPDATE meta SET value=json_set(value,'$.grants[1].expires',0)")
  }
@@ -31,12 +40,28 @@ export class LocalRoom extends Room {
 export default {
  async fetch(request,env){
  const path=new URL(request.url).pathname
+ if(path==='/test-flush'){
+   await env.ROOMS.getByName(new URL(request.url).searchParams.get("id")).flushDirectory()
+   return new Response("done")
+ }
  if(path==='/test-legacy'){
-   const now=Date.now(),id=crypto.randomUUID(),owner="sharedraw-owner"
-   await env.DB.prepare("INSERT INTO user(id,email,name,emailVerified,createdAt,updatedAt) VALUES(?,?,?,0,?,?)").bind(owner,"admin@hosts.invalid","Owner",now,now).run()
+   const now=Date.now(),id=crypto.randomUUID(),owner=new URL(request.url).searchParams.get("owner") || "sharedraw-owner"
+   await env.DB.prepare("INSERT INTO user(id,email,name,emailVerified,createdAt,updatedAt) VALUES(?,?,?,0,?,?)").bind(owner,owner+"@hosts.invalid","Owner",now,now).run()
    await env.DB.prepare("INSERT INTO boards(id,owner,title,created,expires) VALUES(?,?,?,?,?)").bind(id,owner,"Legacy",now,now+60000).run()
    await env.ROOMS.getByName(id).initialize({id,title:"Legacy",created:now,expires:now+60000},{id:owner,name:"Owner"},"keep",[])
    return Response.json({id})
+ }
+ if(path==='/test-legacy-status'){
+   const room=env.ROOMS.getByName(new URL(request.url).searchParams.get("id"))
+   const actor=encodeURIComponent(JSON.stringify({id:"legacy-editor",until:Date.now()+60000}))
+   const membership=await room.fetch("https://room/member",{method:"POST",headers:{"X-Actor":actor},body:"{}"})
+   return Response.json({active:await room.legacyActive(),...await membership.json()})
+ }
+ if(path==='/test-legacy-live'){
+   const room=env.ROOMS.getByName(new URL(request.url).searchParams.get("id"))
+   await room.addLegacyEditor()
+   const actor=encodeURIComponent(JSON.stringify({id:"legacy-editor",until:Date.now()+60000}))
+   return room.fetch("https://room/live",{headers:{"X-Actor":actor,Upgrade:"websocket"}})
  }
  if(path==='/test-invitation'){
    await env.ROOMS.getByName(new URL(request.url).searchParams.get("id")).expireInvitation()
@@ -116,7 +141,7 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       .getSetCookie()
       .map((c) => c.split(";")[0])
       .join("; ");
-  const google = async (name) => {
+  const google = async (name, verified = true) => {
     const start = await post("auth/sign-in/social", {
       callbackURL: "/board/return",
     });
@@ -124,6 +149,7 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     assert.equal(url.hostname, "accounts.google.com");
     const identity = {
       sub: name,
+      email_verified: verified,
       email: name + "@example.com",
       name,
       nonce: url.searchParams.get("nonce"),
@@ -136,6 +162,7 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       headers: { Cookie: cookies(start) },
     });
     assert.equal(response.status, 302);
+    if (!verified) return cookies(response);
     assert.equal(
       new URL(response.headers.get("location"), origin).pathname,
       "/board/return",
@@ -148,6 +175,8 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     assert.match(cookie, /Secure/i);
     return cookies(response);
   };
+  const unverified = await google("Unverified", false);
+  assert.equal((await get("boards", unverified)).status, 401);
   const owner = await google("Nir");
   assert.equal((await (await get("me", owner)).json()).user.name, "Nir");
   const editor = await google("Alex");
@@ -163,8 +192,30 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     await post(path + "invite", { role: "editor" }, owner)
   ).json();
   assert.equal((await post(path + "join", invite)).status, 401);
+  // A successful grant survives a failed D1 write. The room alarm retries
+  // directory and timestamp writes against the latest room state.
+  await db.exec(
+    "CREATE TRIGGER fail_join BEFORE INSERT ON board_members BEGIN SELECT RAISE(ABORT, 'outage'); END;",
+  );
   assert.equal((await post(path + "join", invite, editor)).status, 200);
+  assert.deepEqual(await boards(editor), []);
+  await db.exec("DROP TRIGGER fail_join");
+  await db.exec("UPDATE boards SET updated_at=0");
+  assert.equal((await post(path + "timer", {}, owner)).status, 200);
+  assert.equal(
+    (await mf.dispatchFetch(origin + "/test-flush?id=" + id)).status,
+    200,
+  );
+  assert.ok((await boards(owner))[0].updated > 0);
   assert.equal((await boards(editor))[0].role, "editor");
+  // A failed usage metric must not prevent a valid member opening a board.
+  await db.exec(
+    "CREATE TRIGGER fail_open BEFORE UPDATE OF last_opened_at ON board_members BEGIN SELECT RAISE(ABORT, 'outage'); END;",
+  );
+  const opened = await post(path + "member", {}, editor);
+  assert.equal(opened.status, 200);
+  assert.equal((await opened.json()).member, true);
+  await db.exec("DROP TRIGGER fail_open");
   assert.equal((await post(path + "delete", {}, editor)).status, 403);
   assert.equal(
     (await post(path + "access", { id: invite.id, role: "viewer" }, owner))
@@ -178,9 +229,35 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     200,
   );
   assert.deepEqual(await boards(editor), []);
-  assert.equal((await post(path + "delete", {}, owner)).status, 200);
+  const second = await (
+    await post(path + "invite", { role: "viewer" }, owner)
+  ).json();
+  assert.equal((await post(path + "join", second, editor)).status, 200);
+  assert.equal((await boards(editor)).length, 1);
+  // A D1 failure after erasing the room must not leave a permanent board.
+  await db.exec(
+    "CREATE TRIGGER fail_delete BEFORE DELETE ON boards BEGIN SELECT RAISE(ABORT, 'outage'); END;",
+  );
+  assert.equal((await post(path + "delete", {}, owner)).status, 202);
   assert.deepEqual(await boards(owner), []);
   assert.equal((await post(path + "member", {}, owner)).status, 404);
+  assert.deepEqual(await boards(editor), []);
+  await db.exec("DROP TRIGGER fail_delete");
+  await mf.dispatchFetch(origin + "/test-sweep");
+  assert.equal(
+    await db.prepare("SELECT 1 FROM boards WHERE id=?").bind(id).first(),
+    null,
+  );
+  assert.deepEqual(await boards(owner), []);
+  assert.equal((await post(path + "member", {}, owner)).status, 404);
+  assert.equal(
+    await db
+      .prepare("SELECT 1 FROM board_members WHERE board_id=?")
+      .bind(id)
+      .first(),
+    null,
+  );
+
   const temporary = await (
     await post("boards", { title: "Interview", temporary: true }, owner)
   ).json();
@@ -200,14 +277,64 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.deepEqual(await boards(editor), []);
   assert.equal((await post(shortPath + "delete", {}, owner)).status, 200);
   const legacy = await (await mf.dispatchFetch(origin + "/test-legacy")).json();
+  const live = await mf.dispatchFetch(
+    origin + "/test-legacy-live?id=" + legacy.id,
+    { headers: { Upgrade: "websocket" } },
+  );
+  const oldEditor = live.webSocket;
+  oldEditor.accept();
+  const legacyStatus = async () =>
+    (
+      await mf.dispatchFetch(origin + "/test-legacy-status?id=" + legacy.id)
+    ).json();
   assert.equal((await post("claim", { key: "bad" }, owner)).status, 403);
+  assert.deepEqual(await legacyStatus(), { active: true, member: true });
   assert.equal((await post("claim", { key }, owner)).status, 200);
+  // Check the old socket and membership before the new owner's first visit.
+  assert.deepEqual(await legacyStatus(), { active: false, member: false });
+  oldEditor.close();
   assert.equal((await boards(owner))[0].id, legacy.id);
   assert.equal((await post("claim", { key }, editor)).status, 403);
   const people = await (
     await get("boards/" + legacy.id + "/people", owner)
   ).json();
   assert.equal(people.people[0].name, "Nir");
+  // An interrupted claim via the hosts table must complete without a visit.
+  const other = await (
+    await mf.dispatchFetch(origin + "/test-legacy?owner=old-host")
+  ).json();
+  const hostKey = randomBytes(20).toString("hex");
+  await db
+    .prepare("INSERT INTO hosts VALUES('old-host',?,'Other')")
+    .bind(createHash("sha256").update(hostKey).digest("hex"))
+    .run();
+  await db.exec(
+    "CREATE TRIGGER fail_claim BEFORE UPDATE OF lifecycle ON boards WHEN NEW.lifecycle='active' BEGIN SELECT RAISE(ABORT, 'outage'); END;",
+  );
+  const claim = await post("claim", { key: hostKey }, owner);
+  assert.equal(claim.status, 202);
+  assert.deepEqual(await claim.json(), { count: 1, pending: 1 });
+  assert.equal((await boards(owner)).length, 1);
+  await db.exec("DROP TRIGGER fail_claim");
+  await db.exec(
+    "INSERT INTO boards(id,owner,title,created,expires,lifecycle) VALUES('abandoned','old-host','Interrupted',0,9007199254740991,'creating')",
+  );
+  assert.equal((await mf.dispatchFetch(origin + "/test-sweep")).status, 200);
+  assert.equal(
+    await db.prepare("SELECT 1 FROM boards WHERE id='abandoned'").first(),
+    null,
+  );
+  assert.ok((await boards(owner)).some((b) => b.id === other.id));
+  assert.equal((await post("claim", { key: hostKey }, editor)).status, 403);
+
+  // Two claimed boards plus 98 active boards fill the owner's quota.
+  await db.exec(
+    "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<98) INSERT INTO boards(id,owner,title,created,expires) SELECT 'quota-'||x,owner,'Full',0,9007199254740991 FROM n CROSS JOIN (SELECT owner FROM boards LIMIT 1)",
+  );
+  assert.equal(
+    (await post("boards", { title: "Overflow" }, owner)).status,
+    409,
+  );
   await db.prepare("INSERT INTO otp_delivery VALUES('old',0,0,1)").run();
   await db.prepare("DELETE FROM boards").run();
   await db

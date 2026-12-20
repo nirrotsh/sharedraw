@@ -1,9 +1,17 @@
-import { claimBoards, displayName } from "./access";
+import {
+  listBoards,
+  createBoard,
+  claimBoards,
+  removeBoard,
+  retryBoardChanges,
+  recordVisit,
+} from "./boards";
+import { displayName } from "./access";
 import { authentication, googleEnabled, handleAuth } from "./auth";
 import { failure, readBody } from "./http";
 import { sweepDirectory } from "./expiry";
 import { Room } from "./room";
-import { boardIdPattern, day } from "../src/shared";
+import { boardIdPattern } from "../src/shared";
 export { Room };
 export interface Env {
   AUTH_LIMIT: RateLimit;
@@ -19,7 +27,9 @@ export interface Env {
 }
 export default {
   async scheduled(_event: ScheduledController, env: Env) {
-    await sweepDirectory(env.DB, Date.now());
+    const now = Date.now();
+    await sweepDirectory(env.DB, now);
+    await retryBoardChanges(env, now);
   },
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url),
@@ -100,70 +110,9 @@ async function route(
     name,
     until: session.session.expiresAt.getTime(),
   };
-  if (post && path === "/api/claim") {
-    const count = await claimBoards(env, body.key, user.id);
-    return count
-      ? Response.json({ count })
-      : failure(
-          "Check your key or whether the boards have already expired or moved.",
-          403,
-        );
-  }
-  if (path === "/api/boards") {
-    if (!post) {
-      const { results } = await env.DB.prepare(
-        `SELECT b.id,b.title,b.created,b.updated_at AS updated,
-        NULLIF(b.expires,?) AS expires,u.name AS owner,
-        CASE WHEN b.owner=? THEN 'owner' ELSE m.role END AS role
-        FROM boards b JOIN user u ON u.id=b.owner
-        LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=?
-        WHERE b.expires>? AND (b.owner=? OR b.id IN (SELECT board_id FROM board_members WHERE user_id=?))
-        ORDER BY COALESCE(m.last_opened_at,b.updated_at) DESC`,
-      )
-        .bind(
-          Number.MAX_SAFE_INTEGER,
-          user.id,
-          user.id,
-          Date.now(),
-          user.id,
-          user.id,
-        )
-        .all();
-      return Response.json(results);
-    }
-    const title = String(body.title ?? "")
-      .trim()
-      .slice(0, 90);
-    if (!title) return failure("Give the board a name.");
-    const id = crypto.randomUUID(),
-      created = Date.now(),
-      expires =
-        body.temporary === true ? created + 7 * day : Number.MAX_SAFE_INTEGER;
-    const inserted = await env.DB.prepare(
-      `INSERT INTO boards(id,owner,title,created,expires,updated_at)
-      SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM boards WHERE owner=? AND expires>?)<100`,
-    )
-      .bind(id, user.id, title, created, expires, created, user.id, created)
-      .run();
-    if (!inserted.meta.changes)
-      return failure("Delete a board to stay within the 100-board limit.", 409);
-    try {
-      await env.ROOMS.getByName(id).initialize(
-        { id, title, created, expires },
-        actor,
-        String(body.prompt ?? "").slice(0, 2000),
-        String(body.tasks ?? "")
-          .split("\n")
-          .map((t) => t.trim())
-          .filter(Boolean)
-          .slice(0, 12),
-      );
-    } catch (error) {
-      await env.DB.prepare("DELETE FROM boards WHERE id=?").bind(id).run();
-      throw error;
-    }
-    return Response.json({ id });
-  }
+  if (post && path === "/api/claim") return claimBoards(env, body.key, actor);
+  if (path === "/api/boards")
+    return post ? createBoard(env, actor, body) : listBoards(env, user.id);
   const match = path.match(/^\/api\/boards\/([a-f0-9-]{36})\/([a-z]+)$/);
   if (!match || !boardIdPattern.test(match[1]))
     return failure("Not found", 404);
@@ -176,7 +125,7 @@ async function route(
   )
     return failure("Missing upgrade", 426);
   const board = await env.DB.prepare(
-    "SELECT owner FROM boards JOIN user ON user.id=boards.owner WHERE boards.id=? AND expires>? AND user.emailVerified=1",
+    "SELECT owner FROM boards JOIN user ON user.id=boards.owner WHERE boards.id=? AND lifecycle='active' AND expires>? AND user.emailVerified=1",
   )
     .bind(id, Date.now())
     .first<{ owner: string }>();
@@ -192,27 +141,22 @@ async function route(
   }
   if (action === "delete") {
     if (!owner) return failure("Owner access required.", 403);
-    await room.erase();
-    await env.DB.prepare("DELETE FROM boards WHERE id=?").bind(id).run();
-    return Response.json({ ok: true });
+    return removeBoard(env, id, user.id);
   }
   // Only this Worker can supply the authenticated identity and ownership.
   const result = await room.fetch("https://room/" + action, {
     method: request.method,
     headers: {
-      "X-Actor": encodeURIComponent(JSON.stringify({ ...actor, owner })),
+      "X-Actor": encodeURIComponent(
+        JSON.stringify({ id: actor.id, until: actor.until }),
+      ),
       ...(action === "live" ? { Upgrade: "websocket" } : {}),
     },
     body: post ? JSON.stringify(body) : null,
   });
   if (action === "member" && !owner && result.ok) {
     const membership = await result.json<{ member: boolean }>();
-    if (membership.member)
-      await env.DB.prepare(
-        "UPDATE board_members SET last_opened_at=? WHERE board_id=? AND user_id=?",
-      )
-        .bind(Date.now(), id, user.id)
-        .run();
+    if (membership.member) await recordVisit(env, id, user.id);
     return Response.json(membership);
   }
   return result;

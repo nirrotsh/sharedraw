@@ -14,12 +14,13 @@ export type BoardEntry = Omit<Board, "expires"> & {
 type Results = {
   me: Account;
   boards: BoardEntry[];
-  claim: { count: number };
+  claim: { count: number; pending: number };
   "auth/sign-in/social": { url: string };
   "auth/sign-out": unknown;
 };
 type RoomResults = {
   member: { member: boolean };
+  delete: { ok: true; pending: boolean };
   people: { people: Person[]; shots: Snapshot[] };
   invite: { code: string; id: string; name: string };
   download: ExcalidrawElement[];

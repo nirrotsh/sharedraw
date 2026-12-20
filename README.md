@@ -23,7 +23,7 @@ Create a Google OAuth web client for development with the redirect URI `http://1
 
 Local storage lives under `.wrangler/local`. Keep the demo on loopback and restart the command after changing browser code or credentials.
 
-If you used the previous release, sign in with Google first and choose **Claim existing boards**. Supply your previous host key (`local-demo` for the local owner). Active boards keep their original expiry. Issue fresh invitations after claiming them.
+If you used the previous release, sign in with Google first and choose **Claim existing boards**. Supply your previous host key (`local-demo` for the local owner). Active boards keep their original expiry. The claim retires previous access and invitations before each board appears. If processing is delayed, refresh the dashboard later. Issue fresh invitations after claiming them.
 
 ## Checks
 

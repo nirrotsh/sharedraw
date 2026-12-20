@@ -22,7 +22,7 @@
 | GOOGLE_CLIENT_SECRET | Google web client secret |
 | HOST_KEY_HASH | Existing owner key digest during migration only |
 
-4. Stop local development, run `npm ci`, `npm run check` and `npm test` with Chromium installed. Back up existing data and apply the D1 migrations before routing traffic to the new Worker. Migration 0006 adds a column to the boards table. The previous Worker uses positional inserts and cannot create boards against the migrated schema. Schedule a maintenance window and prepare a compatible rollback build.
+4. Stop local development, run `npm ci`, `npm run check` and `npm test` with Chromium installed. Back up existing data and apply the D1 migrations before routing traffic to the new Worker. Migrations 0006 and 0007 add directory timestamps and lifecycle tracking to the boards table. The previous Worker uses positional inserts and cannot create boards against the migrated schema. Schedule a maintenance window and prepare a compatible rollback build.
 
 ```sh
 npx wrangler d1 migrations apply DB --remote
@@ -35,12 +35,14 @@ npx wrangler deploy
 ## Moving existing interviews
 
 - Announce the change before deployment. The new release requires a verified Google account for every participant. Existing host keys are only accepted by **Claim existing boards**. Keep the existing owner digest during the claim period. Other host keys are checked against the existing hosts table.
-- The first successful claim moves all active boards for the key to the signed-in account. The original seven-day expiry remains in force. The first owner visit replaces the legacy room grant and discards guest grants and unused invitations. Reissue keys for collaborators. Drawings, brief and snapshots remain in the same room. Expired boards cannot be recovered by claiming.
+- The first successful claim moves all active boards for the key to the signed-in account. The original seven-day expiry remains in force. Before a claimed board becomes available, the room replaces the legacy grant, discards guest grants and unused invitations, and closes existing connections. This happens without waiting for the first owner visit. Reissue keys for collaborators. Drawings, brief and snapshots remain in the same room. Expired boards cannot be recovered by claiming.
 - Complete migrations before the original expiry dates. Retire the old owner secret after claims. A rollback must preserve the migrated ownership and account permissions. Restoring a database backup alone does not restore room data.
 
 ## Operating limits
 
 - New boards are persistent by default. Owners can opt into automatic deletion seven days after creation. D1 uses the maximum safe integer as the no-expiry marker. Permanent rooms do not schedule an expiry alarm. Temporary rooms erase storage at expiry independently of D1. Every 15 minutes the Worker removes expired board rows and old email rate counters. Deleting a board also deletes its directory memberships. Account records, backups and downloads have separate lifetimes.
+- Only active boards can be opened or listed. Creation first reserves a slot. An interrupted creation older than 15 minutes is queued for erasure. A delete request hides the board and frees the slot before erasing room data. The directory row is kept for retries until erasure succeeds. Temporary boards still expire independently.
+- Claim and delete return HTTP 202 when work remains. A claim processes up to 20 rooms immediately. The 15-minute scheduled handler retries up to 20 pending operations per run, rotating earlier attempts behind other work. During a delay a previously connected client can retain access until its lease expires (at most five minutes). Pending boards cannot renew leases. Refresh the dashboard to see completed claims. If a backlog persists, inspect `SELECT lifecycle, count(*), min(attempted_at) FROM boards WHERE lifecycle != 'active' GROUP BY lifecycle` and Worker warnings.
 - New board creation stops at 100 active owned boards. A room allows 64 simultaneous connections, up to five per member. Sign-in, board creation, key claim and join requests are rate limited by operation and client IP at each Cloudflare location.
 - Each room is capped at 32 grants including the owner, 12 snapshots, 2,000 elements including deletion records and 1.5 MB of serialized scene data. Patches are limited to 400,000 UTF-8 bytes. Large drawings and offline work are outside this pilot.
 - The client batches changes by element. Higher versions win, with a nonce tie break. Simultaneous changes to one shape can overwrite each other. Wait for **Live** before closing a tab. Pending edits are held in memory. Snapshots are downloadable drawings, without in-app restore.
