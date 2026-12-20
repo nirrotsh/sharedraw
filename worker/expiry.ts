@@ -1,7 +1,10 @@
 // Both cleanup paths are idempotent. A D1 outage cannot block room erasure.
 export async function sweepDirectory(db: D1Database, now: number) {
   await db.prepare("DELETE FROM boards WHERE expires <= ?").bind(now).run();
-  await db.prepare("DELETE FROM otp_delivery WHERE last_send <= ?").bind(now-900000).run();
+  await db
+    .prepare("DELETE FROM otp_delivery WHERE last_send <= ?")
+    .bind(now - 900000)
+    .run();
 }
 export async function handleAlarm(
   storage: Pick<DurableObjectStorage, "deleteAll" | "setAlarm">,
@@ -33,5 +36,5 @@ export async function handleAlarm(
     } else next = Math.min(next, until);
   }
   if (expired) await storage.deleteAll();
-  else await storage.setAlarm(next);
+  else if (next !== Number.MAX_SAFE_INTEGER) await storage.setAlarm(next);
 }

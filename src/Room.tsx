@@ -33,7 +33,7 @@ import {
   ChevronLeft,
   FileText,
 } from "lucide-react";
-import { boardApi } from "./api";
+import { boardApi, boardId } from "./api";
 import { useRoom } from "./useRoom";
 import type { Brief, Person, Snapshot } from "./shared";
 import "./room.css";
@@ -107,9 +107,13 @@ function Share({ close }: { close: () => void }) {
   return (
     <Modal title="Share board" close={close}>
       <p>
-        Choose a role, then send the link and code in chat. Each code works once
-        and expires in 24 hours.
+        Send the board link or ID with a single-use key. Keys expire after 24
+        hours or when the board expires.
       </p>
+      <label>
+        Board ID
+        <input readOnly value={boardId} onFocus={(e) => e.target.select()} />
+      </label>
       <form onSubmit={send}>
         <div className="row" style={{ marginTop: 16 }}>
           <select
@@ -123,7 +127,7 @@ function Share({ close }: { close: () => void }) {
             <option value="editor">Editor</option>
           </select>
           <button disabled={busy} className="primary">
-            Create code
+            Generate access key
           </button>
         </div>
       </form>
@@ -135,7 +139,7 @@ function Share({ close }: { close: () => void }) {
             <input readOnly value={link} onFocus={(e) => e.target.select()} />
           </label>
           <label>
-            Invitation code
+            Access key
             <input
               readOnly
               className="invite-code"
@@ -150,17 +154,17 @@ function Share({ close }: { close: () => void }) {
                 await navigator.clipboard.writeText(
                   "Join my ShareDraw board\n" +
                     link +
-                    "\nInvitation code: " +
+                    "\nAccess key: " +
                     invite.code,
                 );
                 setCopied(true);
               } catch {
-                setError("Select the link and code to copy them manually.");
+                setError("Select the link and key to copy them manually.");
               }
             }}
           >
             {copied ? <Check /> : <Copy />}
-            {copied ? "Copied" : "Copy link and code"}
+            {copied ? "Copied" : "Copy link and key"}
           </button>
         </div>
       )}
@@ -173,7 +177,7 @@ function Share({ close }: { close: () => void }) {
             {p.pending && <small>Pending</small>}
           </span>
           {p.role === "host" ? (
-            <small>Host</small>
+            <small>Owner</small>
           ) : (
             <>
               <select
@@ -197,7 +201,7 @@ function Share({ close }: { close: () => void }) {
       <button
         className="danger"
         onClick={async () => {
-          if (confirm("End this interview and revoke all guest access?")) {
+          if (confirm("End this interview and revoke all shared access?")) {
             try {
               await boardApi("end", {});
               close();
@@ -394,7 +398,7 @@ export default function Room() {
             </span>
           ))}
         </div>
-        <span className="role">{info?.peer.role}</span>
+        <span className="role">{host ? "owner" : info?.peer.role}</span>
         <button title="Export drawing" onClick={() => setFormats(true)}>
           <Download />
         </button>
@@ -402,10 +406,10 @@ export default function Room() {
           <button
             className="primary"
             onClick={() => setShare(true)}
-            aria-label="Invite"
+            aria-label="Share"
           >
             <UserPlus />
-            <span>Invite</span>
+            <span>Share</span>
           </button>
         )}
         <button
@@ -465,7 +469,7 @@ export default function Room() {
                 "Use the canvas to work through the design together."}
             </p>
             {brief.closed && (
-              <div className="notice">Interview ended · Host only</div>
+              <div className="notice">Interview ended · Owner only</div>
             )}
             {brief.tasks.length > 0 && (
               <section>

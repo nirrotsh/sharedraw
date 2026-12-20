@@ -1,5 +1,4 @@
 import type { Env } from "./index";
-import { day } from "../src/shared.ts";
 
 export async function hash(value: string) {
   const bytes = new TextEncoder().encode(value);
@@ -33,36 +32,27 @@ export function localDemo(env: Env) {
   );
 }
 
-function cookieName(env: Env, board: string) {
-  return (localDemo(env) ? "" : "__Host-") + "sharedraw-" + board;
-}
-
-export function sessionCookie(env: Env, token: string, board: string) {
-  return [
-    cookieName(env, board) + "=" + token,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    "Max-Age=" + (token ? (7 * day) / 1000 : 0),
-    ...(localDemo(env) ? [] : ["Secure"]),
-  ].join("; ");
-}
-
-export async function sessionDigest(request: Request, env: Env, board: string) {
-  const prefix = cookieName(env, board) + "=";
-  const token = request.headers
-    .get("Cookie")
-    ?.split(/;\s*/)
-    .find((item) => item.startsWith(prefix))
-    ?.slice(prefix.length);
-  return token && /^[a-f0-9-]{36}$/.test(token) ? hash(token) : undefined;
-}
-
-export async function listed(db: D1Database, id: string) {
-  return !!(await db
-    .prepare(
-      "SELECT 1 FROM boards b JOIN user u ON b.owner=u.id WHERE b.id=? AND b.expires>?",
-    )
-    .bind(id, Date.now())
-    .first());
+// Only pre-existing host identities can be claimed. The single conditional
+// update makes a key unusable once its boards have moved to a verified user.
+export async function claimBoards(env: Env, key: unknown, account: string) {
+  if (typeof key !== "string" || !key.trim() || key.length > 128) return 0;
+  const digest = await hash(key.trim());
+  const ownerHash = localDemo(env)
+    ? await hash("local-demo")
+    : env.HOST_KEY_HASH;
+  const previous =
+    digest === ownerHash
+      ? "sharedraw-owner"
+      : (
+          await env.DB.prepare("SELECT user_id FROM hosts WHERE key_hash=?")
+            .bind(digest)
+            .first<{ user_id: string }>()
+        )?.user_id;
+  if (!previous) return 0;
+  const moved = await env.DB.prepare(
+    "UPDATE boards SET owner=? WHERE owner=? AND expires>?",
+  )
+    .bind(account, previous, Date.now())
+    .run();
+  return moved.meta.changes;
 }

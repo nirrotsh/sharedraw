@@ -1,11 +1,12 @@
+import { claimBoards, displayName, localDemo } from "./access";
 import {
-  hash,
-  listed,
-  localDemo,
-  sessionCookie,
-  sessionDigest,
-} from "./access";
-import { hostAuth, manageHosts, ownerId } from "./hosts";
+  authentication,
+  googleEnabled,
+  emailEnabled,
+  handleAuth,
+} from "./auth";
+import { failure, readBody } from "./http";
+import { sweepDirectory } from "./expiry";
 import { Room } from "./room";
 import { boardIdPattern, day } from "../src/shared";
 export { Room };
@@ -16,11 +17,13 @@ export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
   APP_ORIGIN: string;
   BETTER_AUTH_SECRET: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  RESEND_API_KEY?: string;
+  MAIL_FROM?: string;
   HOST_KEY_HASH?: string;
   LOCAL_CODES?: string;
 }
-import { failure, readBody } from "./http";
-import { sweepDirectory } from "./expiry";
 export default {
   async scheduled(_event: ScheduledController, env: Env) {
     await sweepDirectory(env.DB, Date.now());
@@ -56,90 +59,120 @@ async function route(
     return failure("Unsupported method", 405);
   const body = post ? await readBody(request) : {};
   if (body instanceof Response) return body;
-  const auth = hostAuth(env);
-  const joining = path.match(/^\/api\/boards\/([^/]+)\/join$/);
-  if (path === "/api/auth/host" || joining) {
-    if (!post) return failure("Unsupported method", 405);
+  if (
+    (post && path === "/api/boards") ||
+    path.startsWith("/api/auth/") ||
+    path.endsWith("/join") ||
+    path === "/api/claim"
+  ) {
     const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-    if (!(await env.AUTH_LIMIT.limit({ key: ip })).success)
+    if (
+      !(
+        await env.AUTH_LIMIT.limit({
+          key:
+            ip +
+            ":" +
+            (path.endsWith("/join")
+              ? "join"
+              : path.split("/").slice(0, 4).join("/")),
+        })
+      ).success
+    )
       return failure("Too many attempts. Try again in a minute.", 429);
-    if (!joining)
-      return auth.handler(new Request(request, { body: JSON.stringify(body) }));
-    const id = joining[1];
-    if (!boardIdPattern.test(id) || !(await listed(env.DB, id)))
-      return failure("Board unavailable or expired.", 404);
-    // Only the browser receives the raw credential. The room stores its digest.
-    const token = crypto.randomUUID();
-    const result = await env.ROOMS.getByName(id).redeem(
-      body.code,
-      body.name,
-      await hash(token),
-    );
-    if (result.error) return failure(result.error, 403);
-    return Response.json(
-      { ok: true },
-      { headers: { "Set-Cookie": sessionCookie(env, token, id) } },
-    );
   }
-  if (path === "/api/auth/sign-out" && post)
-    return auth.handler(new Request(request, { body: "{}" }));
-  const session = await auth.api.getSession({ headers: request.headers });
-  const user = session?.user;
-  const admin = user?.id === ownerId;
-  const host =
-    user &&
-    (admin ||
-      (await env.DB.prepare("SELECT 1 FROM hosts WHERE user_id=?")
-        .bind(user.id)
-        .first()))
-      ? user
-      : null;
+  if (path.startsWith("/api/auth/"))
+    return handleAuth(request, env, path.slice(10), body);
+  const session = await authentication(env).api.getSession({
+    headers: request.headers,
+  });
+  const user = session?.user.emailVerified ? session.user : null;
+  const name = displayName(user?.name) || "Participant";
   if (path === "/api/me")
     return Response.json({
       local: localDemo(env),
-      user: host ? { name: host.name, admin } : null,
+      google: googleEnabled(env),
+      email: emailEnabled(env),
+      user: user
+        ? {
+            name,
+            linked:
+              googleEnabled(env) &&
+              !!(await env.DB.prepare(
+                "SELECT 1 FROM account WHERE userId=? AND providerId='google'",
+              )
+                .bind(user.id)
+                .first()),
+          }
+        : null,
     });
-  if (path === "/api/hosts") {
-    if (!admin) return failure("Owner access required.", 403);
-    return manageHosts(env.DB, post ? body : undefined);
+  if (!user || !session) return failure("Sign in first.", 401);
+  const actor = {
+    id: user.id,
+    name,
+    until: session.session.expiresAt.getTime(),
+  };
+  if (post && path === "/api/claim") {
+    const count = await claimBoards(env, body.key, user.id);
+    return count
+      ? Response.json({ count })
+      : failure(
+          "Check your key or whether the boards have already expired or moved.",
+          403,
+        );
   }
   if (path === "/api/boards") {
-    if (!host) return failure("Sign in as the host to manage boards.", 401);
-    if (!post)
-      return Response.json(
-        (
-          await env.DB.prepare(
-            "SELECT id,title,created,expires FROM boards WHERE owner=? AND expires>? ORDER BY created DESC",
-          )
-            .bind(host.id, Date.now())
-            .all()
-        ).results,
-      );
+    if (!post) {
+      const { results } = await env.DB.prepare(
+        `SELECT b.id,b.title,b.created,b.updated_at AS updated,
+        NULLIF(b.expires,?) AS expires,u.name AS owner,
+        CASE WHEN b.owner=? THEN 'owner' ELSE m.role END AS role
+        FROM boards b JOIN user u ON u.id=b.owner
+        LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=?
+        WHERE b.expires>? AND (b.owner=? OR b.id IN (SELECT board_id FROM board_members WHERE user_id=?))
+        ORDER BY COALESCE(m.last_opened_at,b.updated_at) DESC`,
+      )
+        .bind(
+          Number.MAX_SAFE_INTEGER,
+          user.id,
+          user.id,
+          Date.now(),
+          user.id,
+          user.id,
+        )
+        .all();
+      return Response.json(results);
+    }
     const title = String(body.title ?? "")
       .trim()
       .slice(0, 90);
     if (!title) return failure("Give the board a name.");
     const id = crypto.randomUUID(),
       created = Date.now(),
-      expires = created + 7 * day;
-    const room = env.ROOMS.getByName(id);
-    await room.initialize(
-      { id, title, created, expires },
-      {
-        id: host.id,
-        name: host.name,
-        until: session!.session.expiresAt.getTime(),
-      },
-      String(body.prompt ?? "").slice(0, 2000),
-      String(body.tasks ?? "")
-        .split("\n")
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .slice(0, 12),
-    );
-    await env.DB.prepare("INSERT INTO boards VALUES(?,?,?,?,?)")
-      .bind(id, host.id, title, created, expires)
+      expires =
+        body.temporary === true ? created + 7 * day : Number.MAX_SAFE_INTEGER;
+    const inserted = await env.DB.prepare(
+      `INSERT INTO boards(id,owner,title,created,expires,updated_at)
+      SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM boards WHERE owner=? AND expires>?)<100`,
+    )
+      .bind(id, user.id, title, created, expires, created, user.id, created)
       .run();
+    if (!inserted.meta.changes)
+      return failure("Delete a board to stay within the 100-board limit.", 409);
+    try {
+      await env.ROOMS.getByName(id).initialize(
+        { id, title, created, expires },
+        actor,
+        String(body.prompt ?? "").slice(0, 2000),
+        String(body.tasks ?? "")
+          .split("\n")
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 12),
+      );
+    } catch (error) {
+      await env.DB.prepare("DELETE FROM boards WHERE id=?").bind(id).run();
+      throw error;
+    }
     return Response.json({ id });
   }
   const match = path.match(/^\/api\/boards\/([a-f0-9-]{36})\/([a-z]+)$/);
@@ -153,23 +186,45 @@ async function route(
     request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
   )
     return failure("Missing upgrade", 426);
-  const guest = await sessionDigest(request, env, id);
-  if (!host && !guest) {
-    if (action === "member") return Response.json({ member: false });
-    return failure("Join the board first.", 401);
+  const board = await env.DB.prepare(
+    "SELECT owner FROM boards JOIN user ON user.id=boards.owner WHERE boards.id=? AND expires>? AND user.emailVerified=1",
+  )
+    .bind(id, Date.now())
+    .first<{ owner: string }>();
+  if (!board) return failure("Board unavailable or expired.", 404);
+  const room = env.ROOMS.getByName(id);
+  const owner = board.owner === user.id;
+  if (action === "join") {
+    if (owner) return failure("You already own this board.", 409);
+    const result = await room.redeem(body.code, name, user.id, board.owner);
+    return result.error
+      ? failure(result.error, 403)
+      : Response.json({ ok: true });
   }
-  const identity = guest
-    ? { id: guest, until: Date.now() + 7 * day }
-    : { id: host!.id, until: session!.session.expiresAt.getTime() };
-  if (!(await listed(env.DB, id)))
-    return failure("Board unavailable or expired.", 404);
-  // Rebuild the internal request so the browser cannot supply identity headers.
-  return env.ROOMS.getByName(id).fetch("https://room/" + action, {
+  if (action === "delete") {
+    if (!owner) return failure("Owner access required.", 403);
+    await room.erase();
+    await env.DB.prepare("DELETE FROM boards WHERE id=?").bind(id).run();
+    return Response.json({ ok: true });
+  }
+  // Only this Worker can supply the authenticated identity and ownership.
+  const result = await room.fetch("https://room/" + action, {
     method: request.method,
     headers: {
-      "X-Actor": encodeURIComponent(JSON.stringify(identity)),
+      "X-Actor": encodeURIComponent(JSON.stringify({ ...actor, owner })),
       ...(action === "live" ? { Upgrade: "websocket" } : {}),
     },
     body: post ? JSON.stringify(body) : null,
   });
+  if (action === "member" && !owner && result.ok) {
+    const membership = await result.json<{ member: boolean }>();
+    if (membership.member)
+      await env.DB.prepare(
+        "UPDATE board_members SET last_opened_at=? WHERE board_id=? AND user_id=?",
+      )
+        .bind(Date.now(), id, user.id)
+        .run();
+    return Response.json(membership);
+  }
+  return result;
 }

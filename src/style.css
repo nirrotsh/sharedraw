@@ -219,14 +219,94 @@
   .login p {
     margin-bottom: 32px;
   }
+  .outline {
+    border: 1px solid #b8ccc2;
+    background: white;
+    padding: 10px 16px;
+  }
+  .login-actions {
+    justify-content: space-between;
+    margin-top: 10px;
+  }
+  .login-actions button,
+  footer button,
+  .example {
+    color: var(--green);
+    padding-inline: 4px;
+  }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--muted);
+    font-size: 13px;
+    margin: 18px 0;
+  }
+  .divider::before,
+  .divider::after {
+    content: "";
+    height: 1px;
+    background: var(--line);
+    flex: 1;
+  }
+  dialog {
+    width: min(450px, 94vw);
+  }
+  dialog::backdrop {
+    background: #172e2655;
+  }
+  .example {
+    float: right;
+    padding-block: 0;
+  }
   .home {
-    display: grid;
-    grid-template-columns: 1fr minmax(355px, 425px);
-    align-items: start;
-    gap: 6vw;
     max-width: 1150px;
-    padding: 8vh 4vw;
+    padding: 7vh 4vw;
     margin: auto;
+  }
+  .toolbar {
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+  }
+  .home h2 {
+    margin: 48px 0 24px;
+  }
+  .home footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    border-top: 1px solid var(--line);
+    margin-top: 40px;
+    padding-top: 16px;
+  }
+  .board-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+    gap: 16px;
+  }
+  .board-grid article {
+    position: relative;
+    padding: 0;
+  }
+  .board-grid article:hover {
+    border-color: #82bca9;
+  }
+  .board-grid article a {
+    display: block;
+    height: 100%;
+    padding: 22px;
+    color: inherit;
+    overflow-wrap: anywhere;
+  }
+  .board-grid article button {
+    position: absolute;
+    right: 12px;
+    top: 24px;
+  }
+  .role-label {
+    color: var(--muted);
+    font-size: 13px;
+    text-transform: capitalize;
   }
   .card,
   dialog {
@@ -236,15 +316,6 @@
     box-shadow: 0 3px 14px #17332806;
     border-radius: 16px;
     color: inherit;
-  }
-  a.card {
-    padding: 18px;
-    color: inherit;
-    margin-bottom: 12px;
-    overflow-wrap: anywhere;
-  }
-  a.card:hover {
-    border-color: #82bca9;
   }
   .badge {
     border-radius: 10px;
@@ -262,14 +333,8 @@
     padding: 45px 20px;
     margin-top: 30px;
   }
-  .empty svg {
-    color: var(--green);
-    width: 30px;
-    height: 30px;
-  }
   @media (max-width: 780px) {
-    .entry,
-    .home {
+    .entry {
       grid-template-columns: 1fr;
     }
     .poster {
@@ -288,8 +353,16 @@
     .home {
       padding: 25px 15px;
     }
-    .empty {
-      display: none;
+    .toolbar h1 {
+      flex-basis: 100%;
+      font-size: 34px;
+    }
+    .toolbar button {
+      padding-inline: 9px;
+      font-size: 13px;
+    }
+    .board-grid .card {
+      padding: 0;
     }
     .card {
       padding: 20px;
@@ -301,10 +374,3 @@
     }
   }
 }
-dialog.hosts {
-  width: min(480px, 95vw);
-}
-.hosts::backdrop { background: #172e2655; }
-.hosts input { width: 100%; }
-.host-entry { overflow-wrap: anywhere; border-top: 1px solid var(--line); padding: 6px 0; }
-.host-entry button { padding-inline: 5px; }

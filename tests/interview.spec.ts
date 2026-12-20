@@ -5,21 +5,37 @@ async function login(
   invitation?: { url: string; code: string },
 ) {
   await page.goto(invitation?.url ?? "/");
+  const email = crypto.randomUUID() + "@example.com";
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByLabel("Your name").fill(name);
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("password-for-tests");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByText("Open local email").click();
+  await signIn(page, email);
   if (invitation) {
-    await page.getByLabel("Your name").fill(name);
-    await page.getByLabel("Invitation code").fill(invitation.code);
-    await page.getByText("Join board").click();
+    await page.getByLabel("Access key").fill(invitation.code);
+    await page.getByRole("button", { name: "Join board" }).click();
   } else {
-    await page.getByLabel("Host key").fill("local-demo");
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "New board" }).click();
   }
+  return email;
+}
+async function signIn(
+  page: Page,
+  email: string,
+  password = "password-for-tests",
+) {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 async function invite(page: Page, role: string) {
-  await page.getByRole("button", { name: "Invite" }).click();
+  await page.getByRole("button", { name: "Share" }).click();
   await page.getByLabel("Permission").selectOption(role);
-  await page.getByText("Create code").click();
+  await page.getByText("Generate access key").click();
   const url = await page.getByLabel("Board link").inputValue();
-  const code = await page.getByLabel("Invitation code").inputValue();
+  const code = await page.getByLabel("Access key").inputValue();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   return { url, code };
 }
@@ -68,7 +84,7 @@ test("host, editor and viewer share a persistent room", async ({
   await login(host);
   await host.getByText("Use example").click();
   await host.getByText("Create board").click();
-  await ready(host, "host");
+  await ready(host, "owner");
   const candidate = await invite(host, "editor");
   const observer = await invite(host, "viewer");
   await Promise.all([
@@ -138,7 +154,7 @@ test("host, editor and viewer share a persistent room", async ({
   const tab = await editor.context().newPage();
   await tab.goto(editor.url());
   await ready(tab, "editor");
-  await host.getByRole("button", { name: "Invite" }).click();
+  await host.getByRole("button", { name: "Share" }).click();
   await host.getByLabel("Role for Alex").selectOption("viewer");
   await ready(editor, "viewer");
   await ready(tab, "viewer");
@@ -152,7 +168,7 @@ test("host, editor and viewer share a persistent room", async ({
   await viewer.close();
 });
 
-test("a guest cannot create boards, reuse invitations or manage access", async ({
+test("members cannot reuse invitations or manage other owners’ boards", async ({
   request,
   browser,
 }) => {
@@ -161,9 +177,18 @@ test("a guest cannot create boards, reuse invitations or manage access", async (
     other = await browser.newContext();
   const post = (client: typeof request, path: string, data = {}) =>
     client.post(root + "/api/" + path, { headers: { Origin: root }, data });
-  expect(
-    (await post(request, "auth/host", { key: "local-demo" })).status(),
-  ).toBe(200);
+  async function register(client: typeof request, name: string) {
+    const data = {
+      name,
+      email: crypto.randomUUID() + "@example.com",
+      password: "password-for-tests",
+    };
+    const signup = await post(client, "auth/sign-up/email", data);
+    await client.get(signup.headers()["x-local-mail"]);
+    expect((await post(client, "auth/sign-in/email", data)).status()).toBe(200);
+  }
+  await register(request, "Owner");
+  await register(guest.request, "Alex");
   const { id } = await (
     await post(request, "boards", { title: "Access test" })
   ).json();
@@ -176,14 +201,16 @@ test("a guest cannot create boards, reuse invitations or manage access", async (
     await post(request, path + "invite", { role: "viewer" })
   ).json();
   const details = { code, name: "Alex", role: "host" };
+  expect((await post(other.request, path + "join", details)).status()).toBe(
+    401,
+  );
+  expect(
+    (await post(other.request, "boards", { title: "Anonymous" })).status(),
+  ).toBe(401);
+  await register(other.request, "Other");
   expect(
     (
       await post(other.request, path + "join", { ...details, code: "1234" })
-    ).status(),
-  ).toBe(403);
-  expect(
-    (
-      await post(other.request, path + "join", { ...details, name: "Owner" })
     ).status(),
   ).toBe(403);
   const attempts = await Promise.all(
@@ -194,13 +221,17 @@ test("a guest cannot create boards, reuse invitations or manage access", async (
     403,
   );
   expect(
-    (await post(guest.request, "boards", { title: "Unauthorized" })).status(),
-  ).toBe(401);
-  expect(
-    (
-      await post(guest.request, "hosts", { action: "add", name: "Eve" })
-    ).status(),
-  ).toBe(403);
+    (await post(guest.request, "boards", { title: "Own board" })).status(),
+  ).toBe(200);
+  const another = await (
+    await post(request, path + "invite", { role: "editor" })
+  ).json();
+  expect((await post(guest.request, path + "join", another)).status()).toBe(
+    403,
+  );
+  expect((await post(other.request, path + "join", another)).status()).toBe(
+    200,
+  );
   expect(
     (await post(guest.request, path + "renew", { peer: "gone" })).status(),
   ).toBe(409);
@@ -262,7 +293,7 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
   await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
-  await ready(page, "host");
+  await ready(page, "owner");
   const old = await page.locator("body").getAttribute("data-peer");
   await page.getByText("Database", { exact: true }).click();
   await expect(page.locator("body")).toHaveAttribute("data-dropped", "yes");
@@ -287,7 +318,7 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
   await expect(page.locator("body")).not.toHaveAttribute("data-peer", old!, {
     timeout: 20000,
   });
-  await ready(page, "host");
+  await ready(page, "owner");
   await page.evaluate(() =>
     (window as Window & { roomSocket?: WebSocket }).roomSocket?.send(
       JSON.stringify({ type: "patch", elements: [{}] }),
@@ -322,7 +353,7 @@ test("repeated disconnects before a write stop at the retry limit and retain loc
   await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
-  await ready(page, "host");
+  await ready(page, "owner");
   await page.getByText("Queue", { exact: true }).click();
   await expect(page.locator(".status")).toHaveText("Unsaved");
   await expect(page.locator("body")).toHaveAttribute("data-drops", "5");
@@ -340,7 +371,7 @@ test("a viewer detects a silent connection and rejoins the latest scene", async 
   await login(host);
   await host.getByText("Use example").click();
   await host.getByText("Create board").click();
-  await ready(host, "host");
+  await ready(host, "owner");
   const link = await invite(host, "viewer");
   const viewer = await browser.newPage();
   await viewer.clock.install();
@@ -393,7 +424,9 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   });
   const renew = () =>
     page.evaluate(() =>
-      (window as unknown as Window & { renewSession: () => void }).renewSession(),
+      (
+        window as unknown as Window & { renewSession: () => void }
+      ).renewSession(),
     );
   let connections = 0,
     renewals = 0;
@@ -409,10 +442,10 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
-  await ready(page, "host");
+  await ready(page, "owner");
   await renew();
   await expect.poll(() => connections).toBe(2);
-  await ready(page, "host");
+  await ready(page, "owner");
   await renew();
   await expect(page.getByRole("alert")).toBeVisible();
   expect(renewals).toBe(2);
@@ -421,25 +454,63 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   expect(connections).toBe(2);
 });
 
-test("owner can issue and revoke a private host key", async ({
+test("dashboard supports manual join, cross-device access and owner deletion", async ({
   page,
   browser,
 }) => {
   await login(page);
-  await page.getByText("Manage hosts").click();
-  await page.getByLabel("Host name").fill("Jordan");
-  await page.getByText("Add host").click();
-  const key = await page.getByLabel("New host key").inputValue();
-  const jordan = await browser.newPage();
-  await jordan.goto("/");
-  await jordan.getByLabel("Host key").fill(key);
-  await jordan.getByRole("button", { name: "Sign in" }).click();
-  await expect(jordan.getByText("Your boards")).toBeVisible();
-  await expect(jordan.getByText("Manage hosts")).toHaveCount(0);
+  await page.getByLabel("Board title").fill("Persistent project");
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  const invitee = await browser.newPage();
+  const invitation = await invite(page, "editor");
+  const email = await login(invitee, "Alex");
+  await invitee.keyboard.press("Escape");
+  await invitee.getByRole("button", { name: "Join shared board" }).click();
+  await invitee
+    .getByLabel("Board ID or link")
+    .fill(invitation.url.split("/").pop()!);
+  await invitee.getByLabel("Access key").fill(invitation.code);
+  await invitee.getByRole("button", { name: "Join board" }).click();
+  await ready(invitee, "editor");
+  const device = await browser.newPage();
+  await device.goto("/");
+  await signIn(device, email);
+  await device.getByRole("link", { name: /Persistent project/ }).click();
+  await ready(device, "editor");
+  await page.getByTitle("Back to boards").click();
   page.once("dialog", (d) => d.accept());
-  await page.getByText("Revoke", { exact: true }).click();
-  await expect(page.getByText("Jordan", { exact: true })).toHaveCount(0);
-  await jordan.reload();
-  await expect(jordan.getByLabel("Host key")).toBeVisible();
-  await jordan.close();
+  await page.getByRole("button", { name: "Delete Persistent project" }).click();
+  await expect(page.getByText("Persistent project")).toHaveCount(0);
+  await expect(device.getByRole("alert")).toBeVisible();
+  await invitee.close();
+  await device.close();
+});
+
+test("password recovery revokes previous sessions and requires the new password", async ({
+  page,
+  browser,
+}) => {
+  const email = await login(page);
+  await page.keyboard.press("Escape");
+  const recovery = await browser.newPage();
+  await recovery.goto("/");
+  await recovery.getByText("Forgot password?").click();
+  await recovery.getByLabel("Email").fill(email);
+  await recovery.getByRole("button", { name: "Send reset link" }).click();
+  await recovery.getByText("Open local email").click();
+  await recovery
+    .getByLabel("Password", { exact: true })
+    .fill("updated-password");
+  await recovery.getByRole("button", { name: "Set new password" }).click();
+  await expect(recovery.getByText(/Password updated/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Create account")).toBeVisible();
+  await signIn(recovery, email);
+  await expect(recovery.getByRole("alert")).toBeVisible();
+  await signIn(recovery, email, "updated-password");
+  await expect(recovery.getByText("My boards")).toBeVisible();
+  await recovery.getByTitle("Sign out").click();
+  await expect(recovery.getByText("Create account")).toBeVisible();
+  await recovery.close();
 });

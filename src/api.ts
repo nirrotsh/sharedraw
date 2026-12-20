@@ -1,11 +1,24 @@
 import { boardIdPattern, type RoomAction } from "./shared";
 import type { Board, Person, Snapshot, User } from "./shared";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+export type Account = {
+  user: User | null;
+  local: boolean;
+  google: boolean;
+  email: boolean;
+};
+export type BoardEntry = Omit<Board, "expires"> & {
+  owner: string;
+  role: "owner" | "editor" | "viewer";
+  updated: number;
+  expires: number | null;
+};
 type Results = {
-  me: { user: User | null; local: boolean };
-  boards: Board[];
-  "auth/host": unknown;
-  hosts: { id: string; name: string }[];
+  me: Account;
+  boards: BoardEntry[];
+  claim: { count: number };
+  "auth/sign-in/social": { url: string };
+  "auth/link-social": { url: string };
   "auth/sign-out": unknown;
 };
 type RoomResults = {
@@ -21,7 +34,11 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
-async function request<T>(path: string, body?: object): Promise<T> {
+async function request<T>(
+  path: string,
+  body?: object,
+  preview?: (link: string) => void,
+): Promise<T> {
   const res = await fetch(
     "/api/" + path,
     body
@@ -32,6 +49,8 @@ async function request<T>(path: string, body?: object): Promise<T> {
         }
       : {},
   );
+  const link = res.headers.get("X-Local-Mail");
+  if (link) preview?.(link);
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) {
     const error = data as { message?: string; error?: string } | null;
@@ -42,10 +61,17 @@ async function request<T>(path: string, body?: object): Promise<T> {
   }
   return data as T;
 }
-export function api(
-  path: "hosts",
+export function emailAuth(
+  action:
+    | "sign-up/email"
+    | "sign-in/email"
+    | "request-password-reset"
+    | "reset-password",
   body: object,
-): Promise<{ name?: string; key?: string }>;
+  preview: (link: string) => void,
+) {
+  return request("auth/" + action, body, preview);
+}
 export function api(path: "boards", body: object): Promise<{ id: string }>;
 export function api<K extends keyof Results>(
   path: K,
@@ -56,8 +82,12 @@ export function api(path: string, body?: object) {
 }
 const id = location.pathname.match(/^\/board\/([^/]+)$/)?.[1];
 export const boardId = id && boardIdPattern.test(id) ? id : undefined;
-export const boardApi = <K extends RoomAction>(path: K, body?: object) =>
+export const boardApi = <K extends RoomAction>(
+  path: K,
+  body?: object,
+  id = boardId,
+) =>
   request<K extends keyof RoomResults ? RoomResults[K] : { ok: boolean }>(
-    "boards/" + boardId + "/" + path,
+    "boards/" + id + "/" + path,
     body,
   );

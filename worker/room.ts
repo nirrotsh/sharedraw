@@ -16,7 +16,7 @@ import {
   type Person,
   day,
 } from "../src/shared";
-type Actor = { id: string; until: number };
+type Actor = { id: string; until: number; owner?: boolean; name?: string };
 type Connection = { user: string; peer: Peer; until: number };
 import { type Shape, parsePatch } from "./shapes";
 type Grant = {
@@ -27,7 +27,13 @@ type Grant = {
   digest?: string;
   expires?: number;
 };
-type State = { board: Board; brief: Brief; grants: Grant[] };
+type State = {
+  directoryPending?: boolean;
+  modified?: number;
+  board: Board;
+  brief: Brief;
+  grants: Grant[];
+};
 const attachment = (ws: WebSocket): Connection => ws.deserializeAttachment();
 export class Room extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
@@ -88,7 +94,64 @@ export class Room extends DurableObject<Env> {
         },
       ],
     });
-    await this.ctx.storage.setAlarm(board.expires);
+    if (board.expires !== Number.MAX_SAFE_INTEGER)
+      await this.ctx.storage.setAlarm(board.expires);
+  }
+  async erase() {
+    const s = this.state();
+    if (!s) return;
+    s.board.expires = 0;
+    this.save(s);
+    await this.ctx.storage.setAlarm(Date.now());
+    await this.alarm();
+  }
+  // The room is authoritative. Persist the retry flag alongside access changes
+  // so a D1 outage cannot restore a revoked grant or lose a successful join.
+  private async updateDirectory(s: State) {
+    s.directoryPending = true;
+    this.save(s);
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const now = Date.now();
+      await this.schedule(Math.min(now + 30000, s.board.expires));
+      const db = this.env.DB;
+      const members = s.grants.filter((g) => g.user && g.role !== "host");
+      try {
+        await db.batch([
+          db
+            .prepare(
+              "DELETE FROM board_members WHERE board_id=? AND user_id NOT IN (SELECT value FROM json_each(?))",
+            )
+            .bind(s.board.id, JSON.stringify(members.map((g) => g.user))),
+          ...members.map((g) =>
+            db
+              .prepare(
+                `INSERT INTO board_members VALUES(?,?,?,?,?)
+            ON CONFLICT(board_id,user_id) DO UPDATE SET role=excluded.role`,
+              )
+              .bind(s.board.id, g.user, g.role, now, now),
+          ),
+        ]);
+        delete s.directoryPending;
+        this.save(s);
+      } catch {
+        console.warn("Board directory update pending");
+      }
+    });
+  }
+  private async schedule(at: number) {
+    const alarm = await this.ctx.storage.getAlarm();
+    if (!alarm || alarm > at) await this.ctx.storage.setAlarm(at);
+  }
+  private modified(s: State) {
+    // Coalesce drawing traffic into a single directory write per five seconds.
+    const pending = s.modified;
+    s.modified = Date.now();
+    this.save(s);
+    if (pending) return;
+
+    this.ctx.waitUntil(
+      this.schedule(Math.min(s.modified + 5000, s.board.expires)),
+    );
   }
   private broadcast(data: RoomEvent<Shape>, skip?: WebSocket) {
     const json = JSON.stringify(data);
@@ -117,6 +180,7 @@ export class Room extends DurableObject<Env> {
     code: unknown,
     display: unknown,
     user: string,
+    owner: string,
   ): Promise<{ error?: string }> {
     const name = displayName(display);
     if (!name) return { error: "Enter a name of up to 40 characters." };
@@ -130,22 +194,34 @@ export class Room extends DurableObject<Env> {
     const grant = s?.grants.find(
       (g) => g.digest === digest && !g.user && (g.expires ?? 0) > now,
     );
-    if (!s || s.board.expires <= now || s.brief.closed || !grant)
+    if (
+      !s ||
+      s.board.expires <= now ||
+      s.brief.closed ||
+      !grant ||
+      !s.grants.some((g) => g.user === owner && g.role === "host")
+    )
       return {
         error:
-          "This code is invalid, expired or already used. Ask the host for a new one.",
+          "This code is invalid, expired or already used. Ask the owner for a new one.",
       };
-    if (
+    if (s.grants.some((g) => g.user === user))
+      return { error: "You already have access." };
+    let label = name;
+    for (
+      let n = 2;
       s.grants.some(
-        (g) => g.user && g.name.toLowerCase() === name.toLowerCase(),
-      )
-    )
-      return { error: "That name is taken. Choose another display name." };
+        (g) => g.user && g.name.toLowerCase() === label.toLowerCase(),
+      );
+      n++
+    ) {
+      label = name.slice(0, 35) + " (" + n + ")";
+    }
     grant.user = user;
-    grant.name = name;
+    grant.name = label;
     delete grant.digest;
     delete grant.expires;
-    this.save(s);
+    await this.updateDirectory(s);
     return {};
   }
   async fetch(req: Request) {
@@ -161,6 +237,23 @@ export class Room extends DurableObject<Env> {
       now = Date.now();
     if (!s || s.board.expires <= now)
       return failure("Board unavailable or expired.", 404);
+    // A claimed room still has its original host grant. Retain its scene,
+    // brief and snapshots, and retire browser credentials and pending codes.
+    if (
+      actor.owner &&
+      !s.grants.some((g) => g.role === "host" && g.user === actor.id)
+    ) {
+      for (const g of s.grants) if (g.user) this.disconnect(g.user, 4003);
+      s.grants = [
+        {
+          id: crypto.randomUUID(),
+          user: actor.id,
+          name: actor.name!,
+          role: "host",
+        },
+      ];
+      this.save(s);
+    }
     const { grants, brief } = s;
     const me = grants.find((g) => g.user === actor.id);
     if (action === "member") return Response.json({ member: !!me });
@@ -197,7 +290,7 @@ export class Room extends DurableObject<Env> {
       brief.checked[index] = done;
       return this.publishBrief(s);
     }
-    if (me.role !== "host") return failure("Host access required.", 403);
+    if (me.role !== "host") return failure("Owner access required.", 403);
     switch (action) {
       case "people":
         return this.directory(grants, now);
@@ -223,14 +316,24 @@ export class Room extends DurableObject<Env> {
       brief.elapsed += now - brief.started;
       brief.started = null;
     } else if (!brief.closed) brief.started = now;
-    return this.publishBrief(s);
+    const response = this.publishBrief(s);
+    if (action === "end") await this.updateDirectory(s);
+    return response;
   }
   private publishBrief(s: State) {
-    this.save(s);
+    this.modified(s);
     this.broadcast({ type: "brief", brief: s.brief });
     return Response.json({ ok: true });
   }
   private async openRoom(s: State, actor: Actor, grant: Grant, now: number) {
+    const sockets = this.ctx
+      .getWebSockets()
+      .filter((ws) => ws.readyState === 1);
+    if (
+      sockets.length >= 64 ||
+      sockets.filter((ws) => attachment(ws).user === actor.id).length >= 5
+    )
+      return failure("Connection limit reached.", 429);
     const [client, ws] = Object.values(new WebSocketPair());
     const peer = {
       id: crypto.randomUUID(),
@@ -254,8 +357,7 @@ export class Room extends DurableObject<Env> {
       } satisfies RoomEvent<Shape>),
     );
     this.presence();
-    const alarm = await this.ctx.storage.getAlarm();
-    if (!alarm || alarm > until) await this.ctx.storage.setAlarm(until);
+    await this.schedule(Math.min(until, s.board.expires));
     return new Response(null, { status: 101, webSocket: client });
   }
   private directory(grants: Grant[], now: number) {
@@ -269,7 +371,7 @@ export class Room extends DurableObject<Env> {
         .toArray(),
     });
   }
-  private manageAccess(
+  private async manageAccess(
     s: State,
     me: Grant,
     action: "invite" | "access",
@@ -299,9 +401,10 @@ export class Room extends DurableObject<Env> {
       if (role === "remove") s.grants = grants.filter((g) => g !== target);
       else if (role === "editor" || role === "viewer") target.role = role;
       else return failure("Unknown role");
-      this.save(s);
-      if (target.user)
+      if (target.user) {
         this.disconnect(target.user, role === "remove" ? 4003 : 4001);
+        await this.updateDirectory(s);
+      } else this.save(s);
       return Response.json({ ok: true });
     }
     return failure("Unknown recipient.");
@@ -391,8 +494,10 @@ export class Room extends DurableObject<Env> {
     });
     if (!result) return ws.close(4008, "Board full");
     const { changed, conflicts } = result;
-    if (changed.length)
+    if (changed.length) {
+      if (!s.modified) this.modified(s);
       this.broadcast({ type: "patch", elements: changed }, ws);
+    }
     this.send(
       ws,
       JSON.stringify({
@@ -433,7 +538,29 @@ export class Room extends DurableObject<Env> {
       s.board.expires,
       now,
     );
-    if (s.board.expires <= now) {
+    if (s.board.expires > now) {
+      // Re-read after the storage await so a retry never republishes stale grants.
+      const pending = this.state();
+      if (pending?.directoryPending) await this.updateDirectory(pending);
+      if (s.modified)
+        await this.ctx.blockConcurrencyWhile(async () => {
+          const current = this.state();
+          if (!current?.modified) return;
+          try {
+            await this.env.DB.prepare(
+              "UPDATE boards SET updated_at=? WHERE id=?",
+            )
+              .bind(current.modified, current.board.id)
+              .run();
+            delete current.modified;
+            this.save(current);
+          } catch {
+            await this.schedule(
+              Math.min(Date.now() + 30000, current.board.expires),
+            );
+          }
+        });
+    } else {
       this.cache = undefined;
       this.initialized = false;
     }
