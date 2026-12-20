@@ -224,30 +224,10 @@
     background: white;
     padding: 10px 16px;
   }
-  .login-actions {
-    justify-content: space-between;
-    margin-top: 10px;
-  }
-  .login-actions button,
   footer button,
   .example {
     color: var(--green);
     padding-inline: 4px;
-  }
-  .divider {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    color: var(--muted);
-    font-size: 13px;
-    margin: 18px 0;
-  }
-  .divider::before,
-  .divider::after {
-    content: "";
-    height: 1px;
-    background: var(--line);
-    flex: 1;
   }
   dialog {
     width: min(450px, 94vw);

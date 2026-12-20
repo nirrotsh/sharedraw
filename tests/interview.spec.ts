@@ -5,30 +5,42 @@ async function login(
   invitation?: { url: string; code: string },
 ) {
   await page.goto(invitation?.url ?? "/");
-  const email = crypto.randomUUID() + "@example.com";
-  await page.getByRole("button", { name: "Create account" }).click();
-  await page.getByLabel("Your name").fill(name);
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill("password-for-tests");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await page.getByText("Open local email").click();
-  await signIn(page, email);
+  const identity = { name, email: crypto.randomUUID() + "@example.com" };
+  await signIn(page, identity);
   if (invitation) {
     await page.getByLabel("Access key").fill(invitation.code);
     await page.getByRole("button", { name: "Join board" }).click();
   } else {
     await page.getByRole("button", { name: "New board" }).click();
   }
-  return email;
+  return identity;
 }
-async function signIn(
-  page: Page,
-  email: string,
-  password = "password-for-tests",
-) {
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+function callback(url: string, identity: { name: string; email: string }) {
+  const auth = new URL(url);
+  expect(auth.hostname).toBe("accounts.google.com");
+  const target = new URL(auth.searchParams.get("redirect_uri")!);
+  target.searchParams.set("state", auth.searchParams.get("state")!);
+  target.searchParams.set(
+    "code",
+    JSON.stringify({
+      ...identity,
+      sub: identity.email,
+      nonce: auth.searchParams.get("nonce"),
+    }),
+  );
+  return target.href;
+}
+async function signIn(page: Page, identity: { name: string; email: string }) {
+  await page.route(
+    "https://accounts.google.com/**",
+    (route) =>
+      route.fulfill({
+        status: 302,
+        headers: { Location: callback(route.request().url(), identity) },
+      }),
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Continue with Google" }).click();
 }
 async function invite(page: Page, role: string) {
   await page.getByRole("button", { name: "Share" }).click();
@@ -178,14 +190,15 @@ test("members cannot reuse invitations or manage other owners’ boards", async 
   const post = (client: typeof request, path: string, data = {}) =>
     client.post(root + "/api/" + path, { headers: { Origin: root }, data });
   async function register(client: typeof request, name: string) {
-    const data = {
-      name,
-      email: crypto.randomUUID() + "@example.com",
-      password: "password-for-tests",
-    };
-    const signup = await post(client, "auth/sign-up/email", data);
-    await client.get(signup.headers()["x-local-mail"]);
-    expect((await post(client, "auth/sign-in/email", data)).status()).toBe(200);
+    const start = await post(client, "auth/sign-in/social", {
+      callbackURL: "/",
+    });
+    const { url } = await start.json();
+    const result = await client.get(
+      callback(url, { name, email: crypto.randomUUID() + "@example.com" }),
+      { maxRedirects: 0 },
+    );
+    expect(result.status()).toBe(302);
   }
   await register(request, "Owner");
   await register(guest.request, "Alex");
@@ -464,7 +477,7 @@ test("dashboard supports manual join, cross-device access and owner deletion", a
   await ready(page, "owner");
   const invitee = await browser.newPage();
   const invitation = await invite(page, "editor");
-  const email = await login(invitee, "Alex");
+  const identity = await login(invitee, "Alex");
   await invitee.keyboard.press("Escape");
   await invitee.getByRole("button", { name: "Join shared board" }).click();
   await invitee
@@ -475,7 +488,7 @@ test("dashboard supports manual join, cross-device access and owner deletion", a
   await ready(invitee, "editor");
   const device = await browser.newPage();
   await device.goto("/");
-  await signIn(device, email);
+  await signIn(device, identity);
   await device.getByRole("link", { name: /Persistent project/ }).click();
   await ready(device, "editor");
   await page.getByTitle("Back to boards").click();
@@ -487,30 +500,23 @@ test("dashboard supports manual join, cross-device access and owner deletion", a
   await device.close();
 });
 
-test("password recovery revokes previous sessions and requires the new password", async ({
+test("Google is the only sign-in option and signing out ends access", async ({
   page,
-  browser,
 }) => {
-  const email = await login(page);
-  await page.keyboard.press("Escape");
-  const recovery = await browser.newPage();
-  await recovery.goto("/");
-  await recovery.getByText("Forgot password?").click();
-  await recovery.getByLabel("Email").fill(email);
-  await recovery.getByRole("button", { name: "Send reset link" }).click();
-  await recovery.getByText("Open local email").click();
-  await recovery
-    .getByLabel("Password", { exact: true })
-    .fill("updated-password");
-  await recovery.getByRole("button", { name: "Set new password" }).click();
-  await expect(recovery.getByText(/Password updated/)).toBeVisible();
-  await page.reload();
-  await expect(page.getByText("Create account")).toBeVisible();
-  await signIn(recovery, email);
-  await expect(recovery.getByRole("alert")).toBeVisible();
-  await signIn(recovery, email, "updated-password");
-  await expect(recovery.getByText("My boards")).toBeVisible();
-  await recovery.getByTitle("Sign out").click();
-  await expect(recovery.getByText("Create account")).toBeVisible();
-  await recovery.close();
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Continue with Google" }),
+  ).toBeVisible();
+  await expect(page.locator("input")).toHaveCount(0);
+  await expect(page.getByText(/password|create account/i)).toHaveCount(0);
+  await signIn(page, {
+    name: "Alex",
+    email: crypto.randomUUID() + "@example.com",
+  });
+  await expect(page.getByText("My boards")).toBeVisible();
+  await page.getByTitle("Sign out").click();
+  await expect(
+    page.getByRole("button", { name: "Continue with Google" }),
+  ).toBeVisible();
+  expect((await page.request.get("/api/boards")).status()).toBe(401);
 });

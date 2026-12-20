@@ -8,7 +8,6 @@ import {
 import { ArrowRight, Layers, Plus, Trash2, X, Link2 } from "lucide-react";
 import { api, boardId, boardApi, type BoardEntry } from "./api";
 import { boardIdPattern } from "./shared";
-import { google } from "./Login";
 
 function Dialog({
   title,
@@ -195,14 +194,10 @@ const dialogs = {
   "Claim existing boards": Claim,
 };
 
-export function Home({ linkGoogle }: { linkGoogle: boolean }) {
+export function Home() {
   const [modal, setModal] = useState<keyof typeof dialogs>();
   const [boards, setBoards] = useState<BoardEntry[]>();
-  const [error, setError] = useState(
-    new URLSearchParams(location.search).has("error")
-      ? "Could not link Google. Use the same email address as your ShareDraw account."
-      : "",
-  );
+  const [error, setError] = useState("");
   useEffect(() => {
     api("boards")
       .then(setBoards)
@@ -294,13 +289,6 @@ export function Home({ linkGoogle }: { linkGoogle: boolean }) {
         <button onClick={() => setModal("Claim existing boards")}>
           Claim existing boards
         </button>
-        {linkGoogle && (
-          <button
-            onClick={() => google(true).catch((e) => setError(e.message))}
-          >
-            Link Google account
-          </button>
-        )}
       </footer>
       {Form && modal && (
         <Dialog title={modal} close={() => setModal(undefined)}>

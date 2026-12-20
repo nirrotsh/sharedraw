@@ -1,13 +1,9 @@
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import {
-  createHash,
-  randomBytes,
-  generateKeyPairSync,
-  sign,
-} from "node:crypto";
+import { mockGoogle, migrate } from "./google.mjs";
+import { readFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
 
 // The harness is loaded only into an isolated Miniflare instance. It invokes
 // the actual alarm and scheduled handlers, with no test routes in the bundle.
@@ -55,51 +51,9 @@ export default {
 test("verified accounts, board permissions and room cleanup", async (t) => {
   const origin = "https://board.example.com";
   const key = randomBytes(32).toString("hex");
-  const mail = [];
-  // Exercise the real OAuth state, callback, ID token and session machinery
-  // with a local provider key and no network or Google credentials.
-  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-  });
-  let identity;
-  const encode = (value) =>
-    Buffer.from(JSON.stringify(value)).toString("base64url");
   const mf = new Miniflare(
     convertV4MiniflareOptions({
-      outboundService: async (request) => {
-        if (request.url === "https://www.googleapis.com/oauth2/v3/certs")
-          return Response.json({
-            keys: [{ ...publicKey.export({ format: "jwk" }), kid: "test" }],
-          });
-        if (request.url === "https://oauth2.googleapis.com/token") {
-          const now = Math.floor(Date.now() / 1000);
-          const payload =
-            encode({ alg: "RS256", kid: "test" }) +
-            "." +
-            encode({
-              ...identity,
-              aud: "google-test",
-              iss: "https://accounts.google.com",
-              iat: now,
-              exp: now + 600,
-              email_verified: true,
-            });
-          const signature = sign(
-            "RSA-SHA256",
-            Buffer.from(payload),
-            privateKey,
-          ).toString("base64url");
-          return Response.json({
-            access_token: "mock",
-            token_type: "Bearer",
-            expires_in: 600,
-            id_token: payload + "." + signature,
-          });
-        }
-        assert.equal(request.url, "https://api.resend.com/emails");
-        mail.push(await request.json());
-        return Response.json({ id: "sent" });
-      },
+      outboundService: mockGoogle(),
       modules: [
         { type: "ESModule", path: "harness.js", contents: harness },
         {
@@ -112,8 +66,6 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       compatibilityFlags: ["nodejs_compat"],
       bindings: {
         APP_ORIGIN: origin,
-        RESEND_API_KEY: "testing",
-        MAIL_FROM: "team@example.com",
         GOOGLE_CLIENT_ID: "google-test",
         GOOGLE_CLIENT_SECRET: "test-secret",
         HOST_KEY_HASH: createHash("sha256").update(key).digest("hex"),
@@ -127,13 +79,7 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     }),
   );
   t.after(() => mf.dispose());
-  const db = await mf.getD1Database("DB");
-  for (const file of readdirSync("migrations").sort()) {
-    for (const statement of readFileSync("migrations/" + file, "utf8")
-      .split(";")
-      .filter((s) => s.trim()))
-      await db.prepare(statement).run();
-  }
+  const db = await migrate(mf);
   const post = (path, body, cookie = "", source = origin) =>
     mf.dispatchFetch(origin + "/api/" + path, {
       method: "POST",
@@ -147,35 +93,21 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     });
   const get = (path, cookie = "") =>
     mf.dispatchFetch(origin + "/api/" + path, { headers: { Cookie: cookie } });
-  const register = async (name) => {
-    const details = {
-      name,
-      email: name + "@example.com",
-      password: "signed-in-password",
-    };
-    const signup = await post("auth/sign-up/email", {
-      ...details,
-      callbackURL: "/",
-    });
-    assert.equal(signup.status, 200, await signup.text());
-    assert.equal(signup.headers.get("X-Local-Mail"), null);
-    assert.equal((await post("auth/sign-in/email", details)).status, 403);
-    const link = mail.at(-1).text.split("\n").at(-1);
-    assert.equal(
-      (await mf.dispatchFetch(link, { redirect: "manual" })).status,
-      302,
-    );
-    const login = await post("auth/sign-in/email", details);
-    assert.equal(login.status, 200, await login.text());
-    const cookie = login.headers.get("set-cookie");
-    assert.match(cookie, /HttpOnly/i);
-    assert.match(cookie, /Secure/i);
-    return cookie.split(";")[0];
-  };
-  const owner = await register("Nir");
-  assert.equal((await (await get("me", owner)).json()).user.name, "Nir");
+  for (const route of [
+    "sign-in/email",
+    "sign-up/email",
+    "request-password-reset",
+    "reset-password",
+    "link-social",
+    "host",
+  ]) {
+    assert.equal((await post("auth/" + route, {})).status, 404, route);
+  }
+  for (const route of ["verify-email", "reset-password/test"]) {
+    assert.equal((await get("auth/" + route)).status, 404, route);
+  }
   assert.equal(
-    (await post("auth/sign-in/email", {}, "", "https://other.example.com"))
+    (await post("auth/sign-in/social", {}, "", "https://other.example.com"))
       .status,
     403,
   );
@@ -184,26 +116,24 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       .getSetCookie()
       .map((c) => c.split(";")[0])
       .join("; ");
-  const google = async (email, cookie = "") => {
-    const start = await post(
-      cookie ? "auth/link-social" : "auth/sign-in/social",
-      { callbackURL: "/board/return" },
-      cookie,
-    );
+  const google = async (name) => {
+    const start = await post("auth/sign-in/social", {
+      callbackURL: "/board/return",
+    });
     const url = new URL((await start.json()).url);
     assert.equal(url.hostname, "accounts.google.com");
-    identity = {
-      sub: email,
-      email,
-      name: "Google user",
+    const identity = {
+      sub: name,
+      email: name + "@example.com",
+      name,
       nonce: url.searchParams.get("nonce"),
     };
     const callback = new URL(url.searchParams.get("redirect_uri"));
     callback.searchParams.set("state", url.searchParams.get("state"));
-    callback.searchParams.set("code", "mock-code");
+    callback.searchParams.set("code", JSON.stringify(identity));
     const response = await mf.dispatchFetch(callback.href, {
       redirect: "manual",
-      headers: { Cookie: [cookie, cookies(start)].filter(Boolean).join("; ") },
+      headers: { Cookie: cookies(start) },
     });
     assert.equal(response.status, 302);
     assert.equal(
@@ -211,23 +141,23 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       "/board/return",
       response.headers.get("location"),
     );
+    const cookie = response.headers
+      .getSetCookie()
+      .find((value) => value.includes("session_token"));
+    assert.match(cookie, /HttpOnly/i);
+    assert.match(cookie, /Secure/i);
     return cookies(response);
   };
-  const first = await google("new@example.com");
-  assert.equal(
-    (await (await get("me", first)).json()).user.name,
-    "Google user",
-  );
-  await google("nir@example.com", owner);
-  const returning = await google("nir@example.com");
-  assert.equal((await (await get("me", returning)).json()).user.name, "Nir");
-  const editor = await register("Alex");
+  const owner = await google("Nir");
+  assert.equal((await (await get("me", owner)).json()).user.name, "Nir");
+  const editor = await google("Alex");
   const boards = async (cookie) => (await get("boards", cookie)).json();
   const { id } = await (
     await post("boards", { title: "Private" }, owner)
   ).json();
   assert.ok(id);
   assert.equal((await boards(owner))[0].expires, null);
+  assert.equal((await boards(await google("Nir")))[0].id, id);
   const path = "boards/" + id + "/";
   const invite = await (
     await post(path + "invite", { role: "editor" }, owner)

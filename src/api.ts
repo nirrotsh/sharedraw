@@ -3,9 +3,7 @@ import type { Board, Person, Snapshot, User } from "./shared";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 export type Account = {
   user: User | null;
-  local: boolean;
   google: boolean;
-  email: boolean;
 };
 export type BoardEntry = Omit<Board, "expires"> & {
   owner: string;
@@ -18,7 +16,6 @@ type Results = {
   boards: BoardEntry[];
   claim: { count: number };
   "auth/sign-in/social": { url: string };
-  "auth/link-social": { url: string };
   "auth/sign-out": unknown;
 };
 type RoomResults = {
@@ -34,11 +31,7 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
-async function request<T>(
-  path: string,
-  body?: object,
-  preview?: (link: string) => void,
-): Promise<T> {
+async function request<T>(path: string, body?: object): Promise<T> {
   const res = await fetch(
     "/api/" + path,
     body
@@ -49,8 +42,6 @@ async function request<T>(
         }
       : {},
   );
-  const link = res.headers.get("X-Local-Mail");
-  if (link) preview?.(link);
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) {
     const error = data as { message?: string; error?: string } | null;
@@ -60,17 +51,6 @@ async function request<T>(
     );
   }
   return data as T;
-}
-export function emailAuth(
-  action:
-    | "sign-up/email"
-    | "sign-in/email"
-    | "request-password-reset"
-    | "reset-password",
-  body: object,
-  preview: (link: string) => void,
-) {
-  return request("auth/" + action, body, preview);
 }
 export function api(path: "boards", body: object): Promise<{ id: string }>;
 export function api<K extends keyof Results>(

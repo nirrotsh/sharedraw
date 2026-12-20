@@ -15,7 +15,6 @@ export interface Brief {
 }
 export interface User {
   name: string;
-  linked: boolean;
 }
 export interface Person {
   name: string;

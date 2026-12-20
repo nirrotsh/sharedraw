@@ -1,10 +1,5 @@
-import { claimBoards, displayName, localDemo } from "./access";
-import {
-  authentication,
-  googleEnabled,
-  emailEnabled,
-  handleAuth,
-} from "./auth";
+import { claimBoards, displayName } from "./access";
+import { authentication, googleEnabled, handleAuth } from "./auth";
 import { failure, readBody } from "./http";
 import { sweepDirectory } from "./expiry";
 import { Room } from "./room";
@@ -19,8 +14,6 @@ export interface Env {
   BETTER_AUTH_SECRET: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
-  RESEND_API_KEY?: string;
-  MAIL_FROM?: string;
   HOST_KEY_HASH?: string;
   LOCAL_CODES?: string;
 }
@@ -85,25 +78,21 @@ async function route(
   const session = await authentication(env).api.getSession({
     headers: request.headers,
   });
-  const user = session?.user.emailVerified ? session.user : null;
+  // Ignore sessions left by older password-only accounts.
+  const user =
+    session?.user.emailVerified &&
+    (await env.DB.prepare(
+      "SELECT 1 FROM account WHERE userId=? AND providerId='google'",
+    )
+      .bind(session.user.id)
+      .first())
+      ? session.user
+      : null;
   const name = displayName(user?.name) || "Participant";
   if (path === "/api/me")
     return Response.json({
-      local: localDemo(env),
       google: googleEnabled(env),
-      email: emailEnabled(env),
-      user: user
-        ? {
-            name,
-            linked:
-              googleEnabled(env) &&
-              !!(await env.DB.prepare(
-                "SELECT 1 FROM account WHERE userId=? AND providerId='google'",
-              )
-                .bind(user.id)
-                .first()),
-          }
-        : null,
+      user: user ? { name } : null,
     });
   if (!user || !session) return failure("Sign in first.", 401);
   const actor = {

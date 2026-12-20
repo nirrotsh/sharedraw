@@ -41,8 +41,7 @@ function App() {
       </div>
     );
   if (!account) return <div className="center">Opening ShareDraw…</div>;
-  if (!account.user || new URLSearchParams(location.search).has("token"))
-    return <Login account={account} />;
+  if (!account.user) return <Login configured={account.google} />;
   if (account.member)
     return (
       <Suspense fallback={<div className="center">Opening board…</div>}>
@@ -68,7 +67,7 @@ function App() {
           </section>
         </div>
       ) : (
-        <Home linkGoogle={account.google && !account.user.linked} />
+        <Home />
       )}
     </>
   );
