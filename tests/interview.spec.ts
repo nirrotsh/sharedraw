@@ -467,6 +467,70 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   expect(connections).toBe(2);
 });
 
+for (const offline of [false, true]) {
+  test(`lost join response recovers ${offline ? "on retry after reconnect" : "automatically"}`, async ({
+    page,
+    browser,
+  }) => {
+    await login(page);
+    await page.getByLabel("Board title").fill("Interrupted join");
+    await page.getByText("Create board").click();
+    await ready(page, "owner");
+    const invitation = await invite(page, "editor");
+    const guest = await browser.newPage();
+    let joins = 0;
+    let disconnected = false;
+    await guest.route("**/api/boards/*/member", (route) =>
+      disconnected ? route.abort("failed") : route.continue(),
+    );
+    await guest.route("**/api/boards/*/join", async (route) => {
+      joins++;
+      const response = await route.fetch();
+      if (joins > 1) return route.fulfill({ response });
+      expect(response.status()).toBe(200);
+      disconnected = offline;
+      await route.abort("failed");
+    });
+    await login(guest, "Alex", invitation);
+    if (offline) {
+      await expect(guest.getByRole("alert")).toContainText("try joining again");
+      disconnected = false;
+      await guest.getByRole("button", { name: "Join board" }).click();
+    }
+    await ready(guest, "editor");
+    expect(joins).toBe(1);
+    await guest.close();
+  });
+}
+
+test("a join that never reached the room still requires a valid key", async ({
+  page,
+  browser,
+}) => {
+  await login(page);
+  await page.getByLabel("Board title").fill("Interrupted request");
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  const invitation = await invite(page, "viewer");
+  const guest = await browser.newPage();
+  await guest.route("**/api/boards/*/join", (route) => route.abort("failed"), {
+    times: 1,
+  });
+  await login(guest, "Alex", invitation);
+  await expect(guest.getByRole("alert")).toContainText("try joining again");
+  const key = guest.getByLabel("Access key");
+  const join = guest.getByRole("button", { name: "Join board" });
+  await key.fill("invalid");
+  await join.click();
+  await expect(guest.getByRole("alert")).toContainText(
+    "Check your invitation code",
+  );
+  await key.fill(invitation.code);
+  await join.click();
+  await ready(guest, "viewer");
+  await guest.close();
+});
+
 test("dashboard supports manual join, cross-device access and owner deletion", async ({
   page,
   browser,

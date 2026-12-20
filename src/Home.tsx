@@ -8,6 +8,7 @@ import {
 import { ArrowRight, Layers, Plus, Trash2, X, Link2 } from "lucide-react";
 import {
   api,
+  ApiError,
   boardId,
   boardApi,
   boardIdFromPath,
@@ -48,9 +49,29 @@ function pastedBoardId(input: string) {
   return boardIdFromPath(url.pathname) ?? "";
 }
 
+async function hasAccess(id: string) {
+  return (await boardApi("member", { lookupOnly: true }, id)).member;
+}
+
+async function redeemKey(id: string, code: string) {
+  try {
+    await boardApi("join", { code }, id);
+  } catch (error) {
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500)
+      throw error;
+    // The room may have consumed the key before the response was lost.
+    if (!(await hasAccess(id).catch(() => false)))
+      throw new Error(
+        "Couldn’t confirm access. Check your connection and try joining again.",
+      );
+  }
+}
+
 export function Join() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Direct links already checked membership on page load, but retries must recheck.
+  const checkMembership = useRef(!boardId);
   async function join(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -62,15 +83,15 @@ export function Join() {
       return setError("Paste the board ID or a ShareDraw board link.");
     setBusy(true);
     try {
-      const existing =
-        !boardId && (await boardApi("member", { lookupOnly: true }, id)).member;
+      const existing = checkMembership.current && (await hasAccess(id));
       if (!existing) {
         const code = String(form.get("code") ?? "").trim();
         if (!code) {
           setBusy(false);
           return setError("Enter the access key from the board owner.");
         }
-        await boardApi("join", { code }, id);
+        checkMembership.current = true;
+        await redeemKey(id, code);
       }
       location.assign("/board/" + id);
     } catch (e) {
