@@ -5,21 +5,49 @@ async function login(
   invitation?: { url: string; code: string },
 ) {
   await page.goto(invitation?.url ?? "/");
+  const identity = { name, email: crypto.randomUUID() + "@example.com" };
+  await signIn(page, identity);
   if (invitation) {
-    await page.getByLabel("Your name").fill(name);
-    await page.getByLabel("Invitation code").fill(invitation.code);
-    await page.getByText("Join board").click();
+    await page.getByLabel("Access key").fill(invitation.code);
+    await page.getByRole("button", { name: "Join board" }).click();
   } else {
-    await page.getByLabel("Host key").fill("local-demo");
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "New board" }).click();
   }
+  return identity;
+}
+function callback(url: string, identity: { name: string; email: string }) {
+  const auth = new URL(url);
+  expect(auth.hostname).toBe("accounts.google.com");
+  const target = new URL(auth.searchParams.get("redirect_uri")!);
+  target.searchParams.set("state", auth.searchParams.get("state")!);
+  target.searchParams.set(
+    "code",
+    JSON.stringify({
+      ...identity,
+      sub: identity.email,
+      nonce: auth.searchParams.get("nonce"),
+    }),
+  );
+  return target.href;
+}
+async function signIn(page: Page, identity: { name: string; email: string }) {
+  await page.route(
+    "https://accounts.google.com/**",
+    (route) =>
+      route.fulfill({
+        status: 302,
+        headers: { Location: callback(route.request().url(), identity) },
+      }),
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Continue with Google" }).click();
 }
 async function invite(page: Page, role: string) {
-  await page.getByRole("button", { name: "Invite" }).click();
+  await page.getByRole("button", { name: "Share" }).click();
   await page.getByLabel("Permission").selectOption(role);
-  await page.getByText("Create code").click();
+  await page.getByText("Generate access key").click();
   const url = await page.getByLabel("Board link").inputValue();
-  const code = await page.getByLabel("Invitation code").inputValue();
+  const code = await page.getByLabel("Access key").inputValue();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   return { url, code };
 }
@@ -68,7 +96,7 @@ test("host, editor and viewer share a persistent room", async ({
   await login(host);
   await host.getByText("Use example").click();
   await host.getByText("Create board").click();
-  await ready(host, "host");
+  await ready(host, "owner");
   const candidate = await invite(host, "editor");
   const observer = await invite(host, "viewer");
   await Promise.all([
@@ -138,7 +166,7 @@ test("host, editor and viewer share a persistent room", async ({
   const tab = await editor.context().newPage();
   await tab.goto(editor.url());
   await ready(tab, "editor");
-  await host.getByRole("button", { name: "Invite" }).click();
+  await host.getByRole("button", { name: "Share" }).click();
   await host.getByLabel("Role for Alex").selectOption("viewer");
   await ready(editor, "viewer");
   await ready(tab, "viewer");
@@ -152,7 +180,7 @@ test("host, editor and viewer share a persistent room", async ({
   await viewer.close();
 });
 
-test("a guest cannot create boards, reuse invitations or manage access", async ({
+test("members cannot reuse invitations or manage other owners’ boards", async ({
   request,
   browser,
 }) => {
@@ -161,9 +189,19 @@ test("a guest cannot create boards, reuse invitations or manage access", async (
     other = await browser.newContext();
   const post = (client: typeof request, path: string, data = {}) =>
     client.post(root + "/api/" + path, { headers: { Origin: root }, data });
-  expect(
-    (await post(request, "auth/host", { key: "local-demo" })).status(),
-  ).toBe(200);
+  async function register(client: typeof request, name: string) {
+    const start = await post(client, "auth/sign-in/social", {
+      callbackURL: "/",
+    });
+    const { url } = await start.json();
+    const result = await client.get(
+      callback(url, { name, email: crypto.randomUUID() + "@example.com" }),
+      { maxRedirects: 0 },
+    );
+    expect(result.status()).toBe(302);
+  }
+  await register(request, "Owner");
+  await register(guest.request, "Alex");
   const { id } = await (
     await post(request, "boards", { title: "Access test" })
   ).json();
@@ -176,14 +214,16 @@ test("a guest cannot create boards, reuse invitations or manage access", async (
     await post(request, path + "invite", { role: "viewer" })
   ).json();
   const details = { code, name: "Alex", role: "host" };
+  expect((await post(other.request, path + "join", details)).status()).toBe(
+    401,
+  );
+  expect(
+    (await post(other.request, "boards", { title: "Anonymous" })).status(),
+  ).toBe(401);
+  await register(other.request, "Other");
   expect(
     (
       await post(other.request, path + "join", { ...details, code: "1234" })
-    ).status(),
-  ).toBe(403);
-  expect(
-    (
-      await post(other.request, path + "join", { ...details, name: "Owner" })
     ).status(),
   ).toBe(403);
   const attempts = await Promise.all(
@@ -194,13 +234,17 @@ test("a guest cannot create boards, reuse invitations or manage access", async (
     403,
   );
   expect(
-    (await post(guest.request, "boards", { title: "Unauthorized" })).status(),
-  ).toBe(401);
-  expect(
-    (
-      await post(guest.request, "hosts", { action: "add", name: "Eve" })
-    ).status(),
-  ).toBe(403);
+    (await post(guest.request, "boards", { title: "Own board" })).status(),
+  ).toBe(200);
+  const another = await (
+    await post(request, path + "invite", { role: "editor" })
+  ).json();
+  expect((await post(guest.request, path + "join", another)).status()).toBe(
+    403,
+  );
+  expect((await post(other.request, path + "join", another)).status()).toBe(
+    200,
+  );
   expect(
     (await post(guest.request, path + "renew", { peer: "gone" })).status(),
   ).toBe(409);
@@ -262,7 +306,7 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
   await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
-  await ready(page, "host");
+  await ready(page, "owner");
   const old = await page.locator("body").getAttribute("data-peer");
   await page.getByText("Database", { exact: true }).click();
   await expect(page.locator("body")).toHaveAttribute("data-dropped", "yes");
@@ -287,7 +331,7 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
   await expect(page.locator("body")).not.toHaveAttribute("data-peer", old!, {
     timeout: 20000,
   });
-  await ready(page, "host");
+  await ready(page, "owner");
   await page.evaluate(() =>
     (window as Window & { roomSocket?: WebSocket }).roomSocket?.send(
       JSON.stringify({ type: "patch", elements: [{}] }),
@@ -322,7 +366,7 @@ test("repeated disconnects before a write stop at the retry limit and retain loc
   await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
-  await ready(page, "host");
+  await ready(page, "owner");
   await page.getByText("Queue", { exact: true }).click();
   await expect(page.locator(".status")).toHaveText("Unsaved");
   await expect(page.locator("body")).toHaveAttribute("data-drops", "5");
@@ -340,7 +384,7 @@ test("a viewer detects a silent connection and rejoins the latest scene", async 
   await login(host);
   await host.getByText("Use example").click();
   await host.getByText("Create board").click();
-  await ready(host, "host");
+  await ready(host, "owner");
   const link = await invite(host, "viewer");
   const viewer = await browser.newPage();
   await viewer.clock.install();
@@ -393,7 +437,9 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   });
   const renew = () =>
     page.evaluate(() =>
-      (window as unknown as Window & { renewSession: () => void }).renewSession(),
+      (
+        window as unknown as Window & { renewSession: () => void }
+      ).renewSession(),
     );
   let connections = 0,
     renewals = 0;
@@ -409,10 +455,10 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   await login(page);
   await page.getByText("Use example").click();
   await page.getByText("Create board").click();
-  await ready(page, "host");
+  await ready(page, "owner");
   await renew();
   await expect.poll(() => connections).toBe(2);
-  await ready(page, "host");
+  await ready(page, "owner");
   await renew();
   await expect(page.getByRole("alert")).toBeVisible();
   expect(renewals).toBe(2);
@@ -421,25 +467,176 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   expect(connections).toBe(2);
 });
 
-test("owner can issue and revoke a private host key", async ({
+for (const offline of [false, true]) {
+  test(`lost join response recovers ${offline ? "on retry after reconnect" : "automatically"}`, async ({
+    page,
+    browser,
+  }) => {
+    await login(page);
+    await page.getByLabel("Board title").fill("Interrupted join");
+    await page.getByText("Create board").click();
+    await ready(page, "owner");
+    const invitation = await invite(page, "editor");
+    const guest = await browser.newPage();
+    let joins = 0;
+    let disconnected = false;
+    await guest.route("**/api/boards/*/member", (route) =>
+      disconnected ? route.abort("failed") : route.continue(),
+    );
+    await guest.route("**/api/boards/*/join", async (route) => {
+      joins++;
+      const response = await route.fetch();
+      if (joins > 1) return route.fulfill({ response });
+      expect(response.status()).toBe(200);
+      disconnected = offline;
+      await route.abort("failed");
+    });
+    await login(guest, "Alex", invitation);
+    if (offline) {
+      await expect(guest.getByRole("alert")).toContainText("try joining again");
+      disconnected = false;
+      await guest.getByRole("button", { name: "Join board" }).click();
+    }
+    await ready(guest, "editor");
+    expect(joins).toBe(1);
+    await guest.close();
+  });
+}
+
+test("a join that never reached the room still requires a valid key", async ({
   page,
   browser,
 }) => {
   await login(page);
-  await page.getByText("Manage hosts").click();
-  await page.getByLabel("Host name").fill("Jordan");
-  await page.getByText("Add host").click();
-  const key = await page.getByLabel("New host key").inputValue();
-  const jordan = await browser.newPage();
-  await jordan.goto("/");
-  await jordan.getByLabel("Host key").fill(key);
-  await jordan.getByRole("button", { name: "Sign in" }).click();
-  await expect(jordan.getByText("Your boards")).toBeVisible();
-  await expect(jordan.getByText("Manage hosts")).toHaveCount(0);
+  await page.getByLabel("Board title").fill("Interrupted request");
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  const invitation = await invite(page, "viewer");
+  const guest = await browser.newPage();
+  await guest.route("**/api/boards/*/join", (route) => route.abort("failed"), {
+    times: 1,
+  });
+  await login(guest, "Alex", invitation);
+  await expect(guest.getByRole("alert")).toContainText("try joining again");
+  const key = guest.getByLabel("Access key");
+  const join = guest.getByRole("button", { name: "Join board" });
+  await key.fill("invalid");
+  await join.click();
+  await expect(guest.getByRole("alert")).toContainText(
+    "Check your invitation code",
+  );
+  await key.fill(invitation.code);
+  await join.click();
+  await ready(guest, "viewer");
+  await guest.close();
+});
+
+test("dashboard supports manual join, cross-device access and owner deletion", async ({
+  page,
+  browser,
+}) => {
+  await login(page);
+  await page.getByLabel("Board title").fill("Persistent project");
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  const invitee = await browser.newPage();
+  const invitation = await invite(page, "editor");
+  const identity = await login(invitee, "Alex");
+  await invitee.keyboard.press("Escape");
+  await invitee.getByRole("button", { name: "Join shared board" }).click();
+  await invitee
+    .getByLabel("Board ID or link")
+    .fill(invitation.url.split("/").pop()!);
+  await invitee.getByLabel("Access key").fill(invitation.code);
+  await invitee.getByRole("button", { name: "Join board" }).click();
+  await ready(invitee, "editor");
+  const device = await browser.newPage();
+  await device.goto("/");
+  await signIn(device, identity);
+  await expect(
+    device.getByRole("link", { name: /Persistent project/ }),
+  ).toBeVisible();
+  await device.getByRole("button", { name: "Join shared board" }).click();
+  const link = device.getByLabel("Board ID or link");
+  await link.fill(
+    "https://other.example/board/" + invitation.url.split("/").pop(),
+  );
+  await device.getByRole("button", { name: "Join board" }).click();
+  await expect(device.getByRole("alert")).toContainText("Paste the board ID");
+  await link.fill(invitation.url + "/?ref=message#section");
+  await device.getByRole("button", { name: "Join board" }).click();
+  await ready(device, "editor");
+  await device.goto(invitation.url + "/?ref=chat");
+  await ready(device, "editor");
+  await page.getByTitle("Back to boards").click();
   page.once("dialog", (d) => d.accept());
-  await page.getByText("Revoke", { exact: true }).click();
-  await expect(page.getByText("Jordan", { exact: true })).toHaveCount(0);
-  await jordan.reload();
-  await expect(jordan.getByLabel("Host key")).toBeVisible();
-  await jordan.close();
+  await page.getByRole("button", { name: "Delete Persistent project" }).click();
+  await expect(page.getByText("Persistent project")).toHaveCount(0);
+  await expect(device.getByRole("alert")).toBeVisible();
+  await invitee.close();
+  await device.close();
+});
+
+test("Google is the only sign-in option and signing out ends access", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Continue with Google" }),
+  ).toBeVisible();
+  await expect(page.locator("input")).toHaveCount(0);
+  await expect(page.getByText(/password|create account/i)).toHaveCount(0);
+  await signIn(page, {
+    name: "Alex",
+    email: crypto.randomUUID() + "@example.com",
+  });
+  await expect(page.getByText("My boards")).toBeVisible();
+  await page.getByTitle("Sign out").click();
+  await expect(
+    page.getByRole("button", { name: "Continue with Google" }),
+  ).toBeVisible();
+  expect((await page.request.get("/api/boards")).status()).toBe(401);
+});
+
+test("dashboard recovers after the board list fails", async ({ page }) => {
+  await page.route(
+    "**/api/boards",
+    (route) =>
+      route.fulfill({ status: 503, json: { message: "Boards unavailable." } }),
+    { times: 1 },
+  );
+  await page.goto("/");
+  await signIn(page, {
+    name: "Owner",
+    email: crypto.randomUUID() + "@example.com",
+  });
+  await expect(page.getByRole("alert")).toHaveText("Boards unavailable.");
+  await expect(page.getByText("Loading boards…")).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry loading boards" }).click();
+  await expect(
+    page.getByText("Create a board to start drawing."),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("claim results separate transferred, pending and unavailable boards", async ({
+  page,
+}) => {
+  await login(page);
+  await page.keyboard.press("Escape");
+  await page.route("**/api/claim", (route) =>
+    route.fulfill({
+      status: 202,
+      json: { count: 3, claimed: 1, pending: 2, unavailable: 3 },
+    }),
+  );
+  await page.getByRole("button", { name: "Claim existing boards" }).click();
+  await page.getByLabel("Previous host key").fill("old-host");
+  await page.getByRole("button", { name: "Claim boards" }).click();
+  const status = page.getByRole("dialog").getByRole("status");
+  await expect(status).toContainText("Boards transferred · 1");
+  await expect(status).toContainText("Still transferring · 2");
+  await expect(status).toContainText("Expired or missing boards · 3");
+  await page.getByRole("button", { name: "View boards" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
