@@ -491,7 +491,7 @@ export class Room extends DurableObject<Env> {
     if (!result) return ws.close(4008, "Board full");
     const { changed, conflicts } = result;
     if (changed.length) {
-      if (!s.modified) this.modified(s);
+      this.modified(s);
       this.broadcast({ type: "patch", elements: changed }, ws);
     }
     this.send(
