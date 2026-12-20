@@ -502,6 +502,8 @@ test("dashboard supports manual join, cross-device access and owner deletion", a
   await link.fill(invitation.url + "/?ref=message#section");
   await device.getByRole("button", { name: "Join board" }).click();
   await ready(device, "editor");
+  await device.goto(invitation.url + "/?ref=chat");
+  await ready(device, "editor");
   await page.getByTitle("Back to boards").click();
   page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Delete Persistent project" }).click();
@@ -530,4 +532,25 @@ test("Google is the only sign-in option and signing out ends access", async ({
     page.getByRole("button", { name: "Continue with Google" }),
   ).toBeVisible();
   expect((await page.request.get("/api/boards")).status()).toBe(401);
+});
+
+test("dashboard recovers after the board list fails", async ({ page }) => {
+  await page.route(
+    "**/api/boards",
+    (route) =>
+      route.fulfill({ status: 503, json: { message: "Boards unavailable." } }),
+    { times: 1 },
+  );
+  await page.goto("/");
+  await signIn(page, {
+    name: "Owner",
+    email: crypto.randomUUID() + "@example.com",
+  });
+  await expect(page.getByRole("alert")).toHaveText("Boards unavailable.");
+  await expect(page.getByText("Loading boards…")).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry loading boards" }).click();
+  await expect(
+    page.getByText("Create a board to start drawing."),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });

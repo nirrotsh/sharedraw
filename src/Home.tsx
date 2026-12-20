@@ -6,7 +6,13 @@ import {
   type ReactNode,
 } from "react";
 import { ArrowRight, Layers, Plus, Trash2, X, Link2 } from "lucide-react";
-import { api, boardId, boardApi, type BoardEntry } from "./api";
+import {
+  api,
+  boardId,
+  boardApi,
+  boardIdFromPath,
+  type BoardEntry,
+} from "./api";
 import { boardIdPattern } from "./shared";
 
 function Dialog({
@@ -39,7 +45,7 @@ function pastedBoardId(input: string) {
   if (boardIdPattern.test(input)) return input;
   const url = URL.parse(input);
   if (url?.origin !== location.origin) return "";
-  return url.pathname.match(/^\/board\/([^/]+)\/?$/)?.[1] ?? "";
+  return boardIdFromPath(url.pathname) ?? "";
 }
 
 export function Join() {
@@ -56,7 +62,8 @@ export function Join() {
       return setError("Paste the board ID or a ShareDraw board link.");
     setBusy(true);
     try {
-      const existing = !boardId && (await boardApi("member", {}, id)).member;
+      const existing =
+        !boardId && (await boardApi("member", { lookupOnly: true }, id)).member;
       if (!existing) {
         const code = String(form.get("code") ?? "").trim();
         if (!code) {
@@ -235,11 +242,13 @@ export function Home() {
   const [notice, setNotice] = useState("");
   const [boards, setBoards] = useState<BoardEntry[]>();
   const [error, setError] = useState("");
-  useEffect(() => {
+  function loadBoards() {
+    setError("");
     api("boards")
       .then(setBoards)
       .catch((e) => setError(e.message));
-  }, []);
+  }
+  useEffect(loadBoards, []);
   async function remove(b: BoardEntry) {
     if (
       !confirm(
@@ -262,7 +271,7 @@ export function Home() {
   }
   function list(owned: boolean) {
     const items = boards?.filter((b) => (b.role === "owner") === owned);
-    if (!items) return <small>Loading boards…</small>;
+    if (!items) return null;
     if (!items.length)
       return (
         <div className="empty">
@@ -324,9 +333,17 @@ export function Home() {
       </div>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {list(true)}
-      <h2>Shared with me</h2>
-      {list(false)}
+      {boards ? (
+        <>
+          {list(true)}
+          <h2>Shared with me</h2>
+          {list(false)}
+        </>
+      ) : error ? (
+        <button onClick={loadBoards}>Retry loading boards</button>
+      ) : (
+        <small>Loading boards…</small>
+      )}
       <footer>
         <button onClick={() => setModal("Claim existing boards")}>
           Claim existing boards

@@ -13,6 +13,13 @@ export class LocalRoom extends Room {
  legacyActive(){
    return this.ctx.getWebSockets().some(ws=>ws.readyState===1)
  }
+ async erase(){
+   if(this.ctx.storage.kv.get("unavailable")) throw Error("simulated unavailable room")
+   await super.erase()
+ }
+ async setOutage(on){
+   this.ctx.storage.kv.put("unavailable",on)
+ }
  async flushDirectory(){
    await this.alarm()
  }
@@ -38,8 +45,13 @@ export class LocalRoom extends Room {
  }
 }
 export default {
- async fetch(request,env){
+ async fetch(request,env,ctx){
  const path=new URL(request.url).pathname
+ if(path==='/test-outage'){
+   const query=new URL(request.url).searchParams
+   await env.ROOMS.getByName(query.get("id")).setOutage(query.has("on"))
+   return new Response("done")
+ }
  if(path==='/test-flush'){
    await env.ROOMS.getByName(new URL(request.url).searchParams.get("id")).flushDirectory()
    return new Response("done")
@@ -69,7 +81,7 @@ export default {
  }
  if(path==='/test-expire')return Response.json(await env.ROOMS.getByName('old').exerciseExpiry())
  if(path==='/test-sweep'){await worker.scheduled({},env);return new Response("done")}
- return worker.fetch(request,env)
+ return worker.fetch(request,env,ctx)
  }
 }
 `;
@@ -275,7 +287,24 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.equal((await post(shortPath + "join", fresh, editor)).status, 200);
   assert.equal((await post(shortPath + "end", {}, owner)).status, 200);
   assert.deepEqual(await boards(editor), []);
-  assert.equal((await post(shortPath + "delete", {}, owner)).status, 200);
+  // Keep the deletion job through expiry even if a room stays unavailable.
+  const outage = origin + "/test-outage?id=" + temporary.id;
+  assert.equal((await mf.dispatchFetch(outage + "&on")).status, 200);
+  assert.equal((await post(shortPath + "delete", {}, owner)).status, 202);
+  await db
+    .prepare("UPDATE boards SET expires=0 WHERE id=?")
+    .bind(temporary.id)
+    .run();
+  const lifecycle = () =>
+    db
+      .prepare("SELECT lifecycle FROM boards WHERE id=?")
+      .bind(temporary.id)
+      .first("lifecycle");
+  await mf.dispatchFetch(origin + "/test-sweep");
+  assert.equal(await lifecycle(), "deleting");
+  await mf.dispatchFetch(outage);
+  await mf.dispatchFetch(origin + "/test-sweep");
+  assert.equal(await lifecycle(), null);
   const legacy = await (await mf.dispatchFetch(origin + "/test-legacy")).json();
   const live = await mf.dispatchFetch(
     origin + "/test-legacy-live?id=" + legacy.id,

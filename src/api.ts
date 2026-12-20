@@ -61,8 +61,11 @@ export function api<K extends keyof Results>(
 export function api(path: string, body?: object) {
   return request(path, body);
 }
-const id = location.pathname.match(/^\/board\/([^/]+)$/)?.[1];
-export const boardId = id && boardIdPattern.test(id) ? id : undefined;
+export function boardIdFromPath(path: string) {
+  const id = path.match(/^\/board\/([^/]+)\/?$/)?.[1];
+  return id && boardIdPattern.test(id) ? id : undefined;
+}
+export const boardId = boardIdFromPath(location.pathname);
 export const boardApi = <K extends RoomAction>(
   path: K,
   body?: object,

@@ -31,12 +31,12 @@ export default {
     await sweepDirectory(env.DB, now);
     await retryBoardChanges(env, now);
   },
-  async fetch(request: Request, env: Env) {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url),
       path = url.pathname,
       post = request.method === "POST";
     if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
-    const response = await route(request, env, url, path, post);
+    const response = await route(request, env, ctx, url, path, post);
     if (response.status === 101) return response;
     const result = new Response(response.body, response);
     result.headers.set("Cache-Control", "no-store");
@@ -46,6 +46,7 @@ export default {
 async function route(
   request: Request,
   env: Env,
+  ctx: ExecutionContext,
   url: URL,
   path: string,
   post: boolean,
@@ -154,9 +155,9 @@ async function route(
     },
     body: post ? JSON.stringify(body) : null,
   });
-  if (action === "member" && !owner && result.ok) {
+  if (action === "member" && !owner && result.ok && !body.lookupOnly) {
     const membership = await result.json<{ member: boolean }>();
-    if (membership.member) await recordVisit(env, id, user.id);
+    if (membership.member) ctx.waitUntil(recordVisit(env, id, user.id));
     return Response.json(membership);
   }
   return result;

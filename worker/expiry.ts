@@ -1,6 +1,12 @@
 // Both cleanup paths are idempotent. A D1 outage cannot block room erasure.
 export async function sweepDirectory(db: D1Database, now: number) {
-  await db.prepare("DELETE FROM boards WHERE expires <= ?").bind(now).run();
+  // Keep the retry record until room storage has actually been erased.
+  await db
+    .prepare(
+      "UPDATE boards SET lifecycle='deleting' WHERE expires<=? AND lifecycle!='deleting'",
+    )
+    .bind(now)
+    .run();
   await db
     .prepare("DELETE FROM otp_delivery WHERE last_send <= ?")
     .bind(now - 900000)
