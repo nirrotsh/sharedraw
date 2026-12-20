@@ -618,3 +618,25 @@ test("dashboard recovers after the board list fails", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+test("claim results separate transferred, pending and unavailable boards", async ({
+  page,
+}) => {
+  await login(page);
+  await page.keyboard.press("Escape");
+  await page.route("**/api/claim", (route) =>
+    route.fulfill({
+      status: 202,
+      json: { count: 3, claimed: 1, pending: 2, unavailable: 3 },
+    }),
+  );
+  await page.getByRole("button", { name: "Claim existing boards" }).click();
+  await page.getByLabel("Previous host key").fill("old-host");
+  await page.getByRole("button", { name: "Claim boards" }).click();
+  const status = page.getByRole("dialog").getByRole("status");
+  await expect(status).toContainText("Boards transferred · 1");
+  await expect(status).toContainText("Still transferring · 2");
+  await expect(status).toContainText("Expired or missing boards · 3");
+  await page.getByRole("button", { name: "View boards" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

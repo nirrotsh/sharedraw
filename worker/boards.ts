@@ -46,15 +46,15 @@ export async function createBoard(
     created = Date.now(),
     expires =
       body.temporary === true ? created + 7 * day : Number.MAX_SAFE_INTEGER;
-  const inserted = await env.DB.prepare(
-    `INSERT INTO boards(id,owner,title,created,expires,updated_at,lifecycle)
-      SELECT ?,?,?,?,?,?,'creating' WHERE (SELECT COUNT(*) FROM boards WHERE owner=? AND expires>? AND lifecycle!='deleting')<100`,
-  )
-    .bind(id, actor.id, title, created, expires, created, actor.id, created)
-    .run();
-  if (!inserted.meta.changes)
-    return failure("Delete a board to stay within the 100-board limit.", 409);
   try {
+    const inserted = await env.DB.prepare(
+      `INSERT INTO boards(id,owner,title,created,expires,updated_at,lifecycle)
+      SELECT ?,?,?,?,?,?,'creating' WHERE (SELECT COUNT(*) FROM boards WHERE owner=? AND expires>? AND lifecycle!='deleting')<100`,
+    )
+      .bind(id, actor.id, title, created, expires, created, actor.id, created)
+      .run();
+    if (!inserted.meta.changes)
+      return failure("Delete a board to stay within the 100-board limit.", 409);
     await env.ROOMS.getByName(id).initialize(
       { id, title, created, expires },
       actor,
@@ -74,7 +74,12 @@ export async function createBoard(
       return failure("Board creation expired. Try again.", 503);
   } catch {
     // Never erase a board whose activation may have committed despite a lost response.
-    await markDeleting(env, id, actor.id, "creating");
+    try {
+      await markDeleting(env, id, actor.id, "creating");
+    } catch {
+      // D1 can still be down. The scheduled sweep reclaims stale reservations.
+      console.warn("Board creation cleanup deferred");
+    }
     return failure(
       "Could not confirm board creation. Refresh your boards before retrying.",
       503,
@@ -89,29 +94,64 @@ type Pending = {
   owner: string;
   lifecycle: "deleting" | "claiming";
 };
-async function finish(env: Env, job: Pending, name: string) {
-  const { id, owner, lifecycle } = job;
+async function finishDeletion(env: Env, id: string) {
   try {
-    const room = env.ROOMS.getByName(id);
-    if (lifecycle === "deleting") {
-      await room.erase();
+    await env.ROOMS.getByName(id).erase();
+    await env.DB.prepare(
+      "DELETE FROM boards WHERE id=? AND lifecycle='deleting'",
+    )
+      .bind(id)
+      .run();
+    return true;
+  } catch {
+    console.warn("Board deletion pending");
+    return false;
+  }
+}
+
+async function finishClaim(
+  env: Env,
+  { id, owner }: Pending,
+  name: string,
+): Promise<"claimed" | "pending" | "unavailable"> {
+  try {
+    const outcome = await env.ROOMS.getByName(id).claim(owner, name);
+    if (outcome === "missing") {
+      // A room with no state has nothing to transfer. Never erase room data
+      // or touch a row that another worker has already activated.
       await env.DB.prepare(
-        "DELETE FROM boards WHERE id=? AND lifecycle='deleting'",
-      )
-        .bind(id)
-        .run();
-    } else {
-      if (!(await room.claim(owner, name))) return false;
-      await env.DB.prepare(
-        "UPDATE boards SET lifecycle='active' WHERE id=? AND owner=? AND lifecycle='claiming'",
+        "DELETE FROM boards WHERE id=? AND owner=? AND lifecycle='claiming'",
       )
         .bind(id, owner)
         .run();
+      return "unavailable";
     }
-    return true;
+    if (outcome === "expired") {
+      await env.DB.prepare(
+        "UPDATE boards SET lifecycle='deleting' WHERE id=? AND owner=? AND lifecycle='claiming'",
+      )
+        .bind(id, owner)
+        .run();
+      return "unavailable";
+    }
+    const activation = await env.DB.prepare(
+      "UPDATE boards SET lifecycle='active' WHERE id=? AND owner=? AND lifecycle='claiming' AND expires>?",
+    )
+      .bind(id, owner, Date.now())
+      .run();
+    if (activation.meta.changes) return "claimed";
+
+    // A scheduled retry may have completed the claim or started expiry.
+    const state = await env.DB.prepare(
+      "SELECT lifecycle FROM boards WHERE id=? AND owner=? AND expires>?",
+    )
+      .bind(id, owner, Date.now())
+      .first<string>("lifecycle");
+    if (state === "active") return "claimed";
+    return state === "claiming" ? "pending" : "unavailable";
   } catch {
-    console.warn("Board operation pending", lifecycle);
-    return false;
+    console.warn("Board claim pending");
+    return "pending";
   }
 }
 
@@ -127,7 +167,7 @@ async function markDeleting(
     .bind(id, owner, from)
     .run();
   if (!changed.meta.changes) return null;
-  return finish(env, { id, owner, lifecycle: "deleting" }, "");
+  return finishDeletion(env, id);
 }
 
 export async function removeBoard(env: Env, id: string, owner: string) {
@@ -155,13 +195,18 @@ export async function claimBoards(env: Env, key: unknown, actor: Owner) {
     .bind(actor.id, previous, Date.now())
     .all<Pending>();
   if (!results.length) return invalid();
-  let pending = results.length;
+  const progress = {
+    claimed: 0,
+    pending: Math.max(0, results.length - batchSize),
+    unavailable: 0,
+  };
   for (const job of results.slice(0, batchSize)) {
-    if (await finish(env, job, actor.name)) pending--;
+    const outcome = await finishClaim(env, job, actor.name);
+    progress[outcome]++;
   }
   return Response.json(
-    { count: results.length, pending },
-    { status: pending ? 202 : 200 },
+    { count: progress.claimed + progress.pending, ...progress },
+    { status: progress.pending ? 202 : 200 },
   );
 }
 
@@ -185,6 +230,8 @@ export async function retryBoardChanges(env: Env, now: number) {
   )
     .bind(now, JSON.stringify(results.map((job) => job.id)))
     .run();
-  for (const job of results)
-    await finish(env, job, displayName(job.name) || "Participant");
+  for (const job of results) {
+    if (job.lifecycle === "deleting") await finishDeletion(env, job.id);
+    else await finishClaim(env, job, displayName(job.name) || "Participant");
+  }
 }

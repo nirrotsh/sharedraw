@@ -13,6 +13,7 @@ import {
   boardApi,
   boardIdFromPath,
   type BoardEntry,
+  type ClaimResult,
 } from "./api";
 import { boardIdPattern } from "./shared";
 
@@ -203,7 +204,7 @@ function Create() {
 
 function Claim() {
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState(0);
+  const [progress, setProgress] = useState<ClaimResult>();
   const [error, setError] = useState("");
   async function claim(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -214,21 +215,29 @@ function Claim() {
       const result = await api("claim", {
         key: new FormData(e.currentTarget).get("key"),
       });
-      if (result.pending) return setPending(result.pending);
+      if (result.pending || result.unavailable) return setProgress(result);
       location.reload();
     } catch (e) {
       setBusy(false);
       setError((e as Error).message);
     }
   }
-  if (pending)
+  if (progress)
     return (
       <>
-        <p role="status">
-          Your key was accepted. Boards still transferring will appear
-          automatically after cleanup. Refresh your dashboard later to see them.
-          Pending boards · {pending}
-        </p>
+        <div role="status">
+          <p>Boards transferred · {progress.claimed}</p>
+          {progress.unavailable > 0 && (
+            <p>Expired or missing boards · {progress.unavailable}</p>
+          )}
+          {progress.pending > 0 && (
+            <p>
+              Still transferring · {progress.pending}
+              <br />
+              Refresh your dashboard later to see completed transfers.
+            </p>
+          )}
+        </div>
         <button className="primary full" onClick={() => location.reload()}>
           View boards
         </button>

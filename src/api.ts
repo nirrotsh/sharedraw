@@ -5,6 +5,12 @@ export type Account = {
   user: User | null;
   google: boolean;
 };
+export type ClaimResult = {
+  count: number;
+  claimed: number;
+  pending: number;
+  unavailable: number;
+};
 export type BoardEntry = Omit<Board, "expires"> & {
   owner: string;
   role: "owner" | "editor" | "viewer";
@@ -14,7 +20,7 @@ export type BoardEntry = Omit<Board, "expires"> & {
 type Results = {
   me: Account;
   boards: BoardEntry[];
-  claim: { count: number; pending: number };
+  claim: ClaimResult;
   "auth/sign-in/social": { url: string };
   "auth/sign-out": unknown;
 };

@@ -10,6 +10,26 @@ import { createHash, randomBytes } from "node:crypto";
 const harness = `
 import worker, {Room} from "./index.js";
 export class LocalRoom extends Room {
+ async claim(owner,name){
+   if(this.ctx.storage.kv.get("unavailable")) throw Error("simulated room outage")
+   const result=await super.claim(owner,name)
+   const race=this.ctx.storage.kv.get("race")
+   if(race){
+     // Simulate the scheduled worker finishing expiry or activation during the RPC.
+     const sql=race.expire
+       ? "UPDATE boards SET lifecycle='deleting',expires=0 WHERE id=?"
+       : "UPDATE boards SET lifecycle='active' WHERE id=?"
+     await this.env.DB.prepare(sql).bind(race.id).run()
+   }
+   return result
+ }
+ async setRace(id,mode){
+   if(mode==="room-expired"){
+     this.ctx.storage.sql.exec("UPDATE meta SET value=json_set(value,'$.board.expires',0)")
+     return
+   }
+   this.ctx.storage.kv.put("race",{id,expire:mode==="expire"})
+ }
  legacyActive(){
    return this.ctx.getWebSockets().some(ws=>ws.readyState===1)
  }
@@ -58,9 +78,12 @@ export default {
  }
  if(path==='/test-legacy'){
    const now=Date.now(),id=crypto.randomUUID(),owner=new URL(request.url).searchParams.get("owner") || "sharedraw-owner"
-   await env.DB.prepare("INSERT INTO user(id,email,name,emailVerified,createdAt,updatedAt) VALUES(?,?,?,0,?,?)").bind(owner,owner+"@hosts.invalid","Owner",now,now).run()
+   await env.DB.prepare("INSERT INTO user(id,email,name,emailVerified,createdAt,updatedAt) VALUES(?,?,?,0,?,?) ON CONFLICT(id) DO NOTHING").bind(owner,owner+"@hosts.invalid","Owner",now,now).run()
    await env.DB.prepare("INSERT INTO boards(id,owner,title,created,expires) VALUES(?,?,?,?,?)").bind(id,owner,"Legacy",now,now+60000).run()
-   await env.ROOMS.getByName(id).initialize({id,title:"Legacy",created:now,expires:now+60000},{id:owner,name:"Owner"},"keep",[])
+   const room=env.ROOMS.getByName(id)
+   await room.initialize({id,title:"Legacy",created:now,expires:now+60000},{id:owner,name:"Owner"},"keep",[])
+   const race=new URL(request.url).searchParams.get("race")
+   if(race) await room.setRace(id,race)
    return Response.json({id})
  }
  if(path==='/test-legacy-status'){
@@ -193,6 +216,30 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.equal((await (await get("me", owner)).json()).user.name, "Nir");
   const editor = await google("Alex");
   const boards = async (cookie) => (await get("boards", cookie)).json();
+  await t.test(
+    "failed activation and failed cleanup still return a recoverable error",
+    async () => {
+      await db.exec(
+        "CREATE TRIGGER fail_creation BEFORE UPDATE OF lifecycle ON boards WHEN OLD.lifecycle='creating' BEGIN SELECT RAISE(ABORT, 'outage'); END;",
+      );
+      try {
+        const failed = await post("boards", { title: "Interrupted" }, owner);
+        assert.equal(failed.status, 503);
+        assert.match((await failed.json()).error, /Refresh your boards/);
+        assert.deepEqual(await boards(owner), []);
+      } finally {
+        await db.exec("DROP TRIGGER fail_creation");
+        await db.exec("UPDATE boards SET created=0 WHERE lifecycle='creating'");
+        await mf.dispatchFetch(origin + "/test-sweep");
+      }
+      assert.equal(
+        await db
+          .prepare("SELECT 1 FROM boards WHERE lifecycle='creating'")
+          .first(),
+        null,
+      );
+    },
+  );
   const { id } = await (
     await post("boards", { title: "Private" }, owner)
   ).json();
@@ -305,6 +352,99 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   await mf.dispatchFetch(outage);
   await mf.dispatchFetch(origin + "/test-sweep");
   assert.equal(await lifecycle(), null);
+  await t.test(
+    "claims distinguish expiry, a concurrent activation and a missing room",
+    async () => {
+      const expired = await (
+        await mf.dispatchFetch(
+          origin + "/test-legacy?owner=expiring-host&race=expire",
+        )
+      ).json();
+      const roomExpired = await (
+        await mf.dispatchFetch(
+          origin + "/test-legacy?owner=expiring-host&race=room-expired",
+        )
+      ).json();
+      const active = await (
+        await mf.dispatchFetch(
+          origin + "/test-legacy?owner=expiring-host&race=activate",
+        )
+      ).json();
+      await db.exec(
+        "INSERT INTO boards(id,owner,title,created,expires) VALUES('missing','expiring-host','Missing',0,9007199254740991)",
+      );
+      const hostKey = randomBytes(20).toString("hex");
+      await db
+        .prepare("INSERT INTO hosts VALUES('expiring-host',?,'Expiring')")
+        .bind(createHash("sha256").update(hostKey).digest("hex"))
+        .run();
+      const response = await post("claim", { key: hostKey }, editor);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        count: 1,
+        claimed: 1,
+        pending: 0,
+        unavailable: 3,
+      });
+      assert.deepEqual(
+        (await boards(editor)).map((b) => b.id),
+        [active.id],
+      );
+      await mf.dispatchFetch(origin + "/test-sweep");
+      assert.equal(
+        await db
+          .prepare("SELECT 1 FROM boards WHERE id IN (?, ?, 'missing')")
+          .bind(expired.id, roomExpired.id)
+          .first(),
+        null,
+      );
+      assert.equal(
+        (await post("boards/" + active.id + "/delete", {}, editor)).status,
+        200,
+      );
+    },
+  );
+  await t.test(
+    "a room outage keeps a claim retryable until recovery",
+    async () => {
+      const { id } = await (
+        await mf.dispatchFetch(origin + "/test-legacy?owner=offline-host")
+      ).json();
+      const hostKey = randomBytes(20).toString("hex");
+      await db
+        .prepare("INSERT INTO hosts VALUES('offline-host',?,'Offline')")
+        .bind(createHash("sha256").update(hostKey).digest("hex"))
+        .run();
+      const outage = origin + "/test-outage?id=" + id;
+      await mf.dispatchFetch(outage + "&on");
+      const response = await post("claim", { key: hostKey }, editor);
+      assert.equal(response.status, 202);
+      assert.deepEqual(await response.json(), {
+        count: 1,
+        claimed: 0,
+        pending: 1,
+        unavailable: 0,
+      });
+      await mf.dispatchFetch(origin + "/test-sweep");
+      assert.equal(
+        await db
+          .prepare("SELECT lifecycle FROM boards WHERE id=?")
+          .bind(id)
+          .first("lifecycle"),
+        "claiming",
+      );
+      await mf.dispatchFetch(outage);
+      await mf.dispatchFetch(origin + "/test-sweep");
+      assert.deepEqual(
+        (await boards(editor)).map((b) => b.id),
+        [id],
+      );
+      assert.equal(
+        (await post("boards/" + id + "/delete", {}, editor)).status,
+        200,
+      );
+    },
+  );
   const legacy = await (await mf.dispatchFetch(origin + "/test-legacy")).json();
   const live = await mf.dispatchFetch(
     origin + "/test-legacy-live?id=" + legacy.id,
@@ -342,7 +482,12 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   );
   const claim = await post("claim", { key: hostKey }, owner);
   assert.equal(claim.status, 202);
-  assert.deepEqual(await claim.json(), { count: 1, pending: 1 });
+  assert.deepEqual(await claim.json(), {
+    count: 1,
+    claimed: 0,
+    pending: 1,
+    unavailable: 0,
+  });
   assert.equal((await boards(owner)).length, 1);
   await db.exec("DROP TRIGGER fail_claim");
   await db.exec(

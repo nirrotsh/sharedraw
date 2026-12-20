@@ -98,17 +98,21 @@ export class Room extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(board.expires);
   }
   // Retrying after a lost response must preserve invitations issued since the claim.
-  async claim(owner: string, name: string) {
+  async claim(
+    owner: string,
+    name: string,
+  ): Promise<"claimed" | "expired" | "missing"> {
     const s = this.state();
-    if (!s || s.board.expires <= Date.now()) return false;
+    if (!s) return "missing";
+    if (s.board.expires <= Date.now()) return "expired";
     if (s.grants.some((g) => g.role === "host" && g.user === owner))
-      return true;
+      return "claimed";
     s.grants = [{ id: crypto.randomUUID(), user: owner, name, role: "host" }];
     this.save(s);
     for (const ws of this.ctx.getWebSockets())
       this.closePeer(ws, 4003, "Board claimed");
     await this.ctx.storage.sync();
-    return true;
+    return "claimed";
   }
   async erase() {
     const s = this.state();
