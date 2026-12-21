@@ -112,7 +112,6 @@ export function Join() {
         Access key
         <input
           name="code"
-          required={!!boardId}
           autoComplete="one-time-code"
           placeholder="XXXX-XXXX-XXXX"
           spellCheck={false}
@@ -133,6 +132,7 @@ function Create() {
   const [draft, setDraft] = useState({ title: "", prompt: "", tasks: "" });
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setError("");
     setBusy(true);
     try {
       const { id } = await api("boards", {

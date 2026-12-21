@@ -495,6 +495,7 @@ for (const offline of [false, true]) {
     if (offline) {
       await expect(guest.getByRole("alert")).toContainText("try joining again");
       disconnected = false;
+      await guest.getByLabel("Access key").clear();
       await guest.getByRole("button", { name: "Join board" }).click();
     }
     await ready(guest, "editor");
@@ -520,6 +521,9 @@ test("a join that never reached the room still requires a valid key", async ({
   await expect(guest.getByRole("alert")).toContainText("try joining again");
   const key = guest.getByLabel("Access key");
   const join = guest.getByRole("button", { name: "Join board" });
+  await key.clear();
+  await join.click();
+  await expect(guest.getByRole("alert")).toContainText("Enter the access key");
   await key.fill("invalid");
   await join.click();
   await expect(guest.getByRole("alert")).toContainText(
@@ -639,4 +643,47 @@ test("claim results separate transferred, pending and unavailable boards", async
   await expect(status).toContainText("Expired or missing boards · 3");
   await page.getByRole("button", { name: "View boards" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a creation retry clears the previous error while keeping the draft", async ({
+  page,
+}) => {
+  await login(page);
+  const title = page.getByLabel("Board title");
+  const create = page.getByRole("button", { name: "Create board" });
+  const alert = page.getByRole("dialog").getByRole("alert");
+  await title.fill("Creation retry");
+  await page.route(
+    "**/api/boards",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: "Creation unavailable" },
+      }),
+    { times: 1 },
+  );
+  await create.click();
+  await expect(alert).toHaveText("Creation unavailable");
+
+  let releaseRetry!: () => void;
+  const retryGate = new Promise<void>((resolve) => {
+    releaseRetry = resolve;
+  });
+  await page.route(
+    "**/api/boards",
+    async (route) => {
+      await retryGate;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await create.click();
+  try {
+    await expect(create).toBeDisabled();
+    await expect(alert).toHaveCount(0);
+    await expect(title).toHaveValue("Creation retry");
+  } finally {
+    releaseRetry();
+  }
+  await ready(page, "owner");
 });

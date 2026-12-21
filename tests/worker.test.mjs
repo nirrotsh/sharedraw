@@ -40,6 +40,18 @@ export class LocalRoom extends Room {
  async setOutage(on){
    this.ctx.storage.kv.put("unavailable",on)
  }
+ draw(elements){
+   const storage=this.ctx.storage.sql
+   const state=JSON.parse(storage.exec("SELECT value FROM meta").one().value)
+   const time=Date.now()
+   this.webSocketMessage({
+     deserializeAttachment:()=>({until:time+60000,user:state.grants[0].user,peer:{role:"host"}}),
+     send(){},
+     close(){throw Error("Drawing rejected")}
+   },JSON.stringify({type:"patch",elements}))
+   const {version}=JSON.parse(storage.exec("SELECT value FROM shapes WHERE id=?",elements[0].id).one().value)
+   return {time,version}
+ }
  async flushDirectory(){
    await this.alarm()
  }
@@ -71,6 +83,10 @@ export default {
    const query=new URL(request.url).searchParams
    await env.ROOMS.getByName(query.get("id")).setOutage(query.has("on"))
    return new Response("done")
+ }
+ if(path==='/test-draw'){
+   const id=new URL(request.url).searchParams.get("id")
+   return Response.json(await env.ROOMS.getByName(id).draw(await request.json()))
  }
  if(path==='/test-flush'){
    await env.ROOMS.getByName(new URL(request.url).searchParams.get("id")).flushDirectory()
@@ -247,6 +263,70 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.equal((await boards(owner))[0].expires, null);
   assert.equal((await boards(await google("Nir")))[0].id, id);
   const path = "boards/" + id + "/";
+  await t.test(
+    "timestamp retry records the latest accepted drawing",
+    async () => {
+      const rectangle = {
+        type: "rectangle",
+        id: "A",
+        version: 1,
+        versionNonce: 2,
+        index: "a0",
+        isDeleted: false,
+        x: 0,
+        y: 0,
+        width: 60,
+        height: 30,
+        angle: 0,
+        strokeColor: "#111111",
+        backgroundColor: "transparent",
+        fillStyle: "solid",
+        strokeWidth: 2,
+        strokeStyle: "solid",
+        roundness: null,
+        roughness: 1,
+        opacity: 100,
+        seed: 4,
+        updated: 100,
+        locked: false,
+        link: null,
+        frameId: null,
+        groupIds: [],
+        boundElements: null,
+      };
+      const draw = async (version) => {
+        const result = await mf.dispatchFetch(origin + "/test-draw?id=" + id, {
+          method: "POST",
+          body: JSON.stringify([{ ...rectangle, version }]),
+        });
+        assert.equal(result.status, 200);
+        const edit = await result.json();
+        assert.equal(edit.version, version);
+        return edit.time;
+      };
+      const flush = async () =>
+        assert.equal(
+          (await mf.dispatchFetch(origin + "/test-flush?id=" + id)).status,
+          200,
+        );
+      const before = (await boards(owner))[0].updated;
+      await db.exec(
+        "CREATE TRIGGER fail_timestamp BEFORE UPDATE OF updated_at ON boards BEGIN SELECT RAISE(ABORT, 'outage'); END;",
+      );
+      let firstEdit;
+      try {
+        firstEdit = await draw(1);
+        await flush();
+        assert.equal((await boards(owner))[0].updated, before);
+      } finally {
+        await db.exec("DROP TRIGGER fail_timestamp");
+      }
+      const secondEdit = await draw(2);
+      assert.ok(secondEdit > firstEdit);
+      await flush();
+      assert.ok((await boards(owner))[0].updated >= secondEdit);
+    },
+  );
   const invite = await (
     await post(path + "invite", { role: "editor" }, owner)
   ).json();
