@@ -1,0 +1,45 @@
+name: Performance
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - name: Measure both revisions with the same harness
+        run: |
+          cp head/scripts/bench.mjs base/scripts/
+          for revision in base head; do
+            (
+              cd "$revision"
+              npm ci
+              npx vite build --manifest
+              npx wrangler deploy --dry-run --outdir .wrangler/bundle
+              node ../head/scripts/bundle-size.mjs > "../$revision-size.json"
+              node scripts/bench.mjs > "../$revision-time.json"
+            )
+          done
+      - name: Publish comparison
+        run: node head/scripts/performance-report.mjs >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: performance
+          path: |
+            *-time.json
+            *-size.json
