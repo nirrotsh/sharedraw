@@ -6,7 +6,7 @@ import {
   retryBoardChanges,
   recordVisit,
 } from "./boards";
-import { displayName } from "./access";
+import { hash, displayName } from "./access";
 import { authentication, googleEnabled, handleAuth } from "./auth";
 import { failure, readBody } from "./http";
 import { sweepDirectory } from "./expiry";
@@ -86,9 +86,14 @@ async function route(
   }
   if (path.startsWith("/api/auth/"))
     return handleAuth(request, env, path.slice(10), body);
-  const session = await authentication(env).api.getSession({
-    headers: request.headers,
-  });
+  const guest = url.searchParams.get("guest");
+  if (guest && !boardIdPattern.test(guest))
+    return failure("Invalid invitation.", 400);
+  const session = guest
+    ? null
+    : await authentication(env).api.getSession({
+        headers: request.headers,
+      });
   // Ignore sessions left by older password-only accounts.
   const user =
     session?.user.emailVerified &&
@@ -105,15 +110,17 @@ async function route(
       google: googleEnabled(env),
       user: user ? { name } : null,
     });
-  if (!user || !session) return failure("Sign in first.", 401);
-  const actor = {
-    id: user.id,
-    name,
-    until: session.session.expiresAt.getTime(),
-  };
-  if (post && path === "/api/claim") return claimBoards(env, body.key, actor);
-  if (path === "/api/boards")
-    return post ? createBoard(env, actor, body) : listBoards(env, user.id);
+  if (!guest && (!user || !session)) return failure("Sign in first.", 401);
+  if (user && session) {
+    const actor = {
+      id: user.id,
+      name,
+      until: session.session.expiresAt.getTime(),
+    };
+    if (post && path === "/api/claim") return claimBoards(env, body.key, actor);
+    if (path === "/api/boards")
+      return post ? createBoard(env, actor, body) : listBoards(env, user.id);
+  }
   const match = path.match(/^\/api\/boards\/([a-f0-9-]{36})\/([a-z]+)$/);
   if (!match || !boardIdPattern.test(match[1]))
     return failure("Not found", 404);
@@ -132,6 +139,55 @@ async function route(
     .first<{ owner: string }>();
   if (!board) return failure("Board unavailable or expired.", 404);
   const room = env.ROOMS.getByName(id);
+  if (guest) {
+    // Establish the browser secret before redemption so a lost join response is recoverable.
+    const cookie = request.headers
+      .get("Cookie")
+      ?.match(/(?:^|; *)sd_guest=([a-f0-9-]{36})(?:;|$)/)?.[1];
+    const known = cookie && boardIdPattern.test(cookie);
+    if (!known && action !== "member")
+      return failure("Enable cookies and reopen the guest link.", 401);
+    const secret = known ? cookie : crypto.randomUUID();
+    const identity = "guest:" + (await hash(id + guest + secret));
+    if (action === "member") {
+      const result = known
+        ? await forward(
+            room,
+            action,
+            post,
+            body,
+            identity,
+            Number.MAX_SAFE_INTEGER,
+          )
+        : Response.json({ member: false });
+      const response = new Response(result.body, result);
+      // Refresh the cookie for later invitations. Each room enforces its own fixed deadline.
+      response.headers.set(
+        "Set-Cookie",
+        "sd_guest=" +
+          secret +
+          "; Path=/api/boards/; HttpOnly; SameSite=Strict; Max-Age=172800" +
+          (url.protocol === "https:" ? "; Secure" : ""),
+      );
+      return response;
+    }
+    if (action === "join") {
+      const result = await room.redeem(
+        body.code,
+        null,
+        identity,
+        board.owner,
+        guest,
+      );
+      return result.error
+        ? failure(result.error, 403)
+        : Response.json({ ok: true });
+    }
+    if (!["live", "renew", "check"].includes(action))
+      return failure("Owner access required.", 403);
+    return forward(room, action, post, body, identity, Number.MAX_SAFE_INTEGER);
+  }
+  if (!user || !session) return failure("Sign in first.", 401);
   const owner = board.owner === user.id;
   if (action === "join") {
     if (owner) return failure("You already own this board.", 409);
@@ -144,21 +200,36 @@ async function route(
     if (!owner) return failure("Owner access required.", 403);
     return removeBoard(env, id, user.id);
   }
-  // Only this Worker can supply the authenticated identity and ownership.
-  const result = await room.fetch("https://room/" + action, {
-    method: request.method,
-    headers: {
-      "X-Actor": encodeURIComponent(
-        JSON.stringify({ id: actor.id, until: actor.until }),
-      ),
-      ...(action === "live" ? { Upgrade: "websocket" } : {}),
-    },
-    body: post ? JSON.stringify(body) : null,
-  });
+  const result = await forward(
+    room,
+    action,
+    post,
+    body,
+    user.id,
+    session.session.expiresAt.getTime(),
+  );
   if (action === "member" && !owner && result.ok && !body.lookupOnly) {
     const membership = await result.json<{ member: boolean }>();
     if (membership.member) ctx.waitUntil(recordVisit(env, id, user.id));
     return Response.json(membership);
   }
   return result;
+}
+
+function forward(
+  room: DurableObjectStub<Room>,
+  action: string,
+  post: boolean,
+  body: Record<string, unknown>,
+  id: string,
+  until: number,
+) {
+  return room.fetch("https://room/" + action, {
+    method: post ? "POST" : "GET",
+    headers: {
+      "X-Actor": encodeURIComponent(JSON.stringify({ id, until })),
+      ...(action === "live" ? { Upgrade: "websocket" } : {}),
+    },
+    body: post ? JSON.stringify(body) : null,
+  });
 }

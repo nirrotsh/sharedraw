@@ -21,8 +21,10 @@ export interface Person {
   id: string;
   role: Role;
   pending: boolean;
+  guestUntil?: number;
 }
 export interface Peer {
+  guest?: boolean;
   id: string;
   name: string;
   role: Role;

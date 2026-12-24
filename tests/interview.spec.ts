@@ -44,6 +44,7 @@ async function signIn(page: Page, identity: { name: string; email: string }) {
 }
 async function invite(page: Page, role: string) {
   await page.getByRole("button", { name: "Share" }).click();
+  await page.getByLabel("Invite as").selectOption("account");
   await page.getByLabel("Permission").selectOption(role);
   await page.getByText("Generate access key").click();
   const url = await page.getByLabel("Board link").inputValue();
@@ -686,4 +687,61 @@ test("a creation retry clears the previous error while keeping the draft", async
     releaseRetry();
   }
   await ready(page, "owner");
+});
+
+test("named guest can rejoin but cannot share or reuse the key elsewhere", async ({
+  page,
+  browser,
+}) => {
+  await login(page);
+  await page.getByText("Use example").click();
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  await page.getByRole("button", { name: "Share" }).click();
+  await page.getByLabel("Guest name").fill("Alex");
+  await expect(page.getByLabel("Hours")).toHaveValue("2");
+  await page.getByText("Generate access key").click();
+  const url = await page.getByLabel("Board link").inputValue();
+  const code = await page.getByLabel("Access key").inputValue();
+  await page.keyboard.press("Escape");
+  const guest = await browser.newPage(),
+    other = await browser.newPage();
+  for (const p of [guest, other]) {
+    await p.goto(url);
+    await p.getByLabel("Access key").fill(code);
+    await p.getByRole("button", { name: "Join board" }).click();
+    if (p === guest) await ready(p, "editor");
+  }
+  await expect(other.getByRole("alert")).toContainText("already used");
+  for (const p of [guest, page])
+    await expect(p.locator(".guest-name")).toHaveText("Alex [Guest]");
+  await expect(
+    guest.getByRole("button", { name: "Share", exact: true }),
+  ).toHaveCount(0);
+  const link = new URL(url);
+  const endpoint =
+    link.origin +
+    link.pathname.replace("/board/", "/api/boards/") +
+    "/invite" +
+    link.search;
+  expect(
+    (
+      await guest.request.post(endpoint, {
+        headers: { Origin: link.origin },
+        data: { role: "editor" },
+      })
+    ).status(),
+  ).toBe(403);
+  await guest.getByText("Database", { exact: true }).click();
+  await expect.poll(() => readScene(page)).toContain("Database");
+  await guest.reload();
+  await ready(guest, "editor");
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect(page.getByText(/^Until /)).toBeVisible();
+  await page.getByTitle("Remove access").click();
+  await expect(guest.getByRole("alert")).toBeVisible();
+  await guest.reload();
+  await expect(guest.getByLabel("Access key")).toBeVisible();
+  await guest.close();
+  await other.close();
 });

@@ -14,7 +14,7 @@ import {
   type Brief,
   type Peer,
 } from "./shared";
-import { ApiError, boardId, boardApi } from "./api";
+import { ApiError, boardId, boardApi, guestQuery } from "./api";
 import { SceneSync } from "./sync";
 type Info = { board: Board; brief: Brief; peer: Peer };
 export function useRoom(editor: ExcalidrawImperativeAPI | null) {
@@ -161,7 +161,8 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
           location.host +
           "/api/boards/" +
           boardId +
-          "/live",
+          "/live" +
+          guestQuery,
       );
       watchProgress();
       socket.onmessage = (event) => {

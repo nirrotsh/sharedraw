@@ -65,7 +65,12 @@ function Modal({
 }
 function Share({ close }: { close: () => void }) {
   const [people, setPeople] = useState<Person[]>([]),
-    [invite, setInvite] = useState<{ code: string; name: string }>(),
+    [guest, setGuest] = useState(true),
+    [invite, setInvite] = useState<{
+      code: string;
+      name: string;
+      id: string;
+    }>(),
     [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false),
     [error, setError] = useState("");
@@ -82,10 +87,10 @@ function Share({ close }: { close: () => void }) {
     setInvite(undefined);
     setBusy(true);
     try {
-      const result = await boardApi(
-        "invite",
-        Object.fromEntries(new FormData(e.currentTarget)),
-      );
+      const result = await boardApi("invite", {
+        ...Object.fromEntries(new FormData(e.currentTarget)),
+        guest,
+      });
       setInvite(result);
       load();
     } catch (e) {
@@ -94,7 +99,10 @@ function Share({ close }: { close: () => void }) {
       setBusy(false);
     }
   }
-  const link = location.origin + location.pathname;
+  const link =
+    location.origin +
+    location.pathname +
+    (guest && invite ? "?guest=" + invite.id : "");
   async function access(id: string, role: string) {
     try {
       await boardApi("access", { id, role });
@@ -106,22 +114,62 @@ function Share({ close }: { close: () => void }) {
   }
   return (
     <Modal title="Share board" close={close}>
-      <p>
-        Send the board link or ID with a single-use key. Keys expire after 24
-        hours or when the board expires.
-      </p>
       <label>
-        Board ID
-        <input readOnly value={boardId} onFocus={(e) => e.target.select()} />
+        Invite as
+        <select
+          disabled={busy}
+          value={guest ? "guest" : "account"}
+          onChange={(e) => {
+            setGuest(e.target.value === "guest");
+            setInvite(undefined);
+            setError("");
+          }}
+        >
+          <option value="guest">Guest · no sign-in</option>
+          <option value="account">Account member</option>
+        </select>
       </label>
-      <form onSubmit={send}>
+      <p>
+        The one-time key expires in 24 hours.{" "}
+        {guest
+          ? "Access starts on first use. Guests can rejoin in the same browser."
+          : "Members sign in with Google."}
+      </p>
+      {!guest && (
+        <label>
+          Board ID
+          <input readOnly value={boardId} onFocus={(e) => e.target.select()} />
+        </label>
+      )}
+      <form onSubmit={send} onChange={() => setInvite(undefined)}>
+        {guest && (
+          <div className="row">
+            <label className="grow">
+              Guest name
+              <input name="name" required maxLength={40} disabled={busy} />
+            </label>
+            <label style={{ width: 110 }}>
+              Hours
+              <input
+                name="hours"
+                type="number"
+                min={1}
+                max={24}
+                required
+                defaultValue={2}
+                disabled={busy}
+              />
+            </label>
+          </div>
+        )}
         <div className="row" style={{ marginTop: 16 }}>
           <select
             className="grow"
             name="role"
             aria-label="Permission"
             disabled={busy}
-            onChange={() => setInvite(undefined)}
+            key={String(guest)}
+            defaultValue={guest ? "editor" : "viewer"}
           >
             <option value="viewer">Viewer</option>
             <option value="editor">Editor</option>
@@ -175,6 +223,15 @@ function Share({ close }: { close: () => void }) {
           <span className="grow">
             {p.name}
             {p.pending && <small>Pending</small>}
+            {p.guestUntil && (
+              <small>
+                Until{" "}
+                {new Date(p.guestUntil).toLocaleString(undefined, {
+                  dateStyle: "short",
+                  timeStyle: "short",
+                })}
+              </small>
+            )}
           </span>
           {p.role === "host" ? (
             <small>Owner</small>
@@ -392,11 +449,25 @@ export default function Room() {
           <Timer brief={brief} host={host} toggle={() => action("timer")} />
         )}
         <div className="peers">
-          {peers.slice(0, 5).map((p) => (
-            <span key={p.id} title={p.name + " · " + p.role}>
-              {p.name.slice(0, 2).toUpperCase()}
-            </span>
-          ))}
+          {peers
+            .filter((p) => p.guest)
+            .map((p) => (
+              <span
+                className="guest-name"
+                key={p.id}
+                title={p.name + " [Guest]"}
+              >
+                <b>{p.name}</b> [Guest]
+              </span>
+            ))}
+          {peers
+            .filter((p) => !p.guest)
+            .slice(0, 5)
+            .map((p) => (
+              <span key={p.id} title={p.name + " · " + p.role}>
+                {p.name.slice(0, 2).toUpperCase()}
+              </span>
+            ))}
         </div>
         <span className="role">{host ? "owner" : info?.peer.role}</span>
         <button title="Export drawing" onClick={() => setFormats(true)}>

@@ -403,6 +403,33 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   const [entry] = await boards(owner);
   assert.equal(entry.expires - entry.created, 7 * 86400000);
   const shortPath = "boards/" + temporary.id + "/";
+  const guestInvite = { role: "editor", guest: true, name: "Alex" };
+  assert.equal(
+    (await post(shortPath + "invite", { ...guestInvite, hours: 0 }, owner))
+      .status,
+    400,
+  );
+  const pass = await (
+    await post(shortPath + "invite", { ...guestInvite, hours: 3 }, owner)
+  ).json();
+  const guestPath = (action) => shortPath + action + "?guest=" + pass.id;
+  const browser = cookies(await post(guestPath("member"), {}));
+  assert.equal((await post(shortPath + "join", pass, editor)).status, 403);
+  const earliestExpiry = Date.now() + 3 * 3600000;
+  assert.equal((await post(guestPath("join"), pass, browser)).status, 200);
+  const { people: guests } = await (
+    await get(shortPath + "people", owner)
+  ).json();
+  const { guestUntil } = guests.find((person) => person.id === pass.id);
+  assert.ok(
+    guestUntil >= earliestExpiry && guestUntil <= Date.now() + 3 * 3600000,
+  );
+  const guestAccess = async () =>
+    (await (await post(guestPath("member"), {}, browser)).json()).member;
+  assert.equal(await guestAccess(), true);
+  await mf.dispatchFetch(origin + "/test-invitation?id=" + temporary.id);
+  assert.equal(await guestAccess(), false);
+  assert.equal((await post(guestPath("join"), pass, browser)).status, 403);
   const unused = await (
     await post(shortPath + "invite", { role: "viewer" }, owner)
   ).json();
