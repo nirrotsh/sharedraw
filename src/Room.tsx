@@ -335,7 +335,7 @@ export default function Room() {
       boardApi("people")
         .then((d) => setShots(d.shots))
         .catch((e) => setWarning(e.message));
-  }, [host]);
+  }, [host, setWarning]);
   async function action(name: "timer" | "check" | "snapshot", data = {}) {
     try {
       await boardApi(name, data);
