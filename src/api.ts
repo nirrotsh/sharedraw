@@ -72,12 +72,17 @@ export function boardIdFromPath(path: string) {
   return id && boardIdPattern.test(id) ? id : undefined;
 }
 export const boardId = boardIdFromPath(location.pathname);
+export const guestId =
+  boardId && new URLSearchParams(location.search).get("guest");
+export const guestQuery = guestId
+  ? "?guest=" + encodeURIComponent(guestId)
+  : "";
 export const boardApi = <K extends RoomAction>(
   path: K,
   body?: object,
   id = boardId,
 ) =>
   request<K extends keyof RoomResults ? RoomResults[K] : { ok: boolean }>(
-    "boards/" + id + "/" + path,
+    "boards/" + id + "/" + path + guestQuery,
     body,
   );

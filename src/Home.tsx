@@ -11,6 +11,7 @@ import {
   ApiError,
   boardId,
   boardApi,
+  guestQuery,
   boardIdFromPath,
   type BoardEntry,
   type ClaimResult,
@@ -94,7 +95,7 @@ export function Join() {
         checkMembership.current = true;
         await redeemKey(id, code);
       }
-      location.assign("/board/" + id);
+      location.assign("/board/" + id + guestQuery);
     } catch (e) {
       setBusy(false);
       setError((e as Error).message);

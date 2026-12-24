@@ -240,6 +240,46 @@ dialog input {
   }
 }
 dialog .invite-code {
-  font: 600 18px ui-monospace, monospace;
-  letter-spacing: .08em;
+  font:
+    600 18px ui-monospace,
+    monospace;
+  letter-spacing: 0.08em;
+}
+.peers span.guest-name {
+  display: flex;
+  gap: 4px;
+  width: auto;
+  border-radius: 10px;
+  padding: 0 9px;
+  margin: 0 6px 0 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.guest-name b {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.peers:has(.guest-name) {
+  display: flex;
+  max-width: 30vw;
+  overflow-x: auto;
+}
+dialog label > select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+@media (max-width: 760px) {
+  .workspace header:has(.guest-name) {
+    flex-wrap: wrap;
+  }
+  .peers:has(.guest-name) {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+  .peers:has(.guest-name) span:not(.guest-name) {
+    display: none;
+  }
 }

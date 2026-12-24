@@ -17,9 +17,10 @@ Create a Google OAuth web client for development with the redirect URI `http://1
 
 1. Open [ShareDraw](http://127.0.0.1:8787) and choose **Continue with Google**. The first successful sign-in creates your account.
 2. Choose **New board**. Enter a title or choose **Use example**. Boards stay until deleted unless you select automatic deletion after seven days.
-3. Choose **Share**, select **Editor** or **Viewer** and click **Generate access key**. Copy the link and key for one recipient. Each key works once for up to 24 hours.
-4. In a separate browser profile, open the link, sign in with a different account and enter the key. Alternatively, choose **Join shared board** and paste the board ID or link and the key. Returning members can use **Shared with me** on any device.
-5. Draw together and check off topics. The owner can run the timer, save snapshots and manage access. **End interview** permanently closes sharing and removes all participants except the owner. Deleting a board from **My boards** also erases its snapshots.
+3. Choose **Share** and enter a guest name. Set access to **Editor** or **Viewer** and choose 1–24 hours (default 2). Generate the key and send the link and key to one person.
+4. Guests open the link and enter the key without signing in. The key must be used within 24 hours. First use starts the access window and binds the invitation to that browser. Reopen the same link there to reconnect. Switching browsers or clearing cookies requires a fresh invitation. Guests appear as **Name [Guest]** and cannot invite others. Revocation, interview end or board expiry ends access immediately.
+5. For ongoing access, select **Account member** instead. Members sign in with Google and redeem the key once, then use **Shared with me** on any device.
+6. Draw together and check off topics. The owner can run the timer, save snapshots and manage access. **End interview** permanently closes sharing and removes all participants except the owner. Deleting a board from **My boards** also erases its snapshots.
 
 Local storage lives under `.wrangler/local`. Keep the demo on loopback and restart the command after changing browser code or credentials.
 

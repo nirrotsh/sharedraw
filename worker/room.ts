@@ -1,11 +1,17 @@
 import { hash, inviteCode, normalizeCode, displayName } from "./access";
-import { handleAlarm, hasConnectionSlot, scheduleEarlier } from "./expiry";
+import {
+  closeLease,
+  handleAlarm,
+  hasConnectionSlot,
+  scheduleEarlier,
+} from "./expiry";
 import { PATCH_LIMIT, patchBytes } from "../src/sync";
 import { Scene } from "./scene";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
 import { failure } from "./http";
 import {
+  participantLabel,
   type RoomEvent,
   heartbeatRequest,
   heartbeatReply,
@@ -17,16 +23,37 @@ import {
   day,
 } from "../src/shared";
 type Actor = { id: string; until: number };
-type Connection = { user: string; peer: Peer; until: number };
+type Connection = {
+  user: string;
+  peer: Peer;
+  until: number;
+  guestUntil?: number;
+};
 import { type Shape, parsePatch } from "./shapes";
 type Grant = {
   id: string;
   name: string;
   role: Role;
   user?: string;
+  guestHours?: number;
   digest?: string;
   expires?: number;
 };
+const active = (grant: Grant, now: number) => (grant.expires ?? Infinity) > now;
+// Reserve guest names when issuing the code so pending invitations are distinguishable.
+function availableName(grants: Grant[], requested: string, now: number) {
+  const taken = new Set(
+    grants
+      .filter((g) => (g.user || g.guestHours) && active(g, now))
+      .map((g) => g.name.toLowerCase()),
+  );
+  let label = requested;
+  for (let n = 2; taken.has(label.toLowerCase()); n++) {
+    label =
+      requested.slice(0, 35).replace(/[\uD800-\uDBFF]$/, "") + " (" + n + ")";
+  }
+  return label;
+}
 type State = {
   directoryPending?: boolean;
   modified?: number;
@@ -134,7 +161,9 @@ export class Room extends DurableObject<Env> {
         Math.min(now + 30000, s.board.expires),
       );
       const db = this.env.DB;
-      const members = s.grants.filter((g) => g.user && g.role !== "host");
+      const members = s.grants.filter(
+        (g) => g.user && !g.guestHours && g.role !== "host",
+      );
       try {
         await db.batch([
           db
@@ -176,8 +205,9 @@ export class Room extends DurableObject<Env> {
     const json = JSON.stringify(data);
     for (const ws of this.ctx.getWebSockets())
       if (ws !== skip && ws.readyState === 1) {
-        if (attachment(ws).until <= Date.now())
-          this.closePeer(ws, 4001, "Renew session");
+        const c = attachment(ws);
+        if (c.until <= Date.now())
+          closeLease(ws, (c.guestUntil ?? Infinity) <= Date.now());
         else this.send(ws, json);
       }
   }
@@ -200,9 +230,11 @@ export class Room extends DurableObject<Env> {
     display: unknown,
     user: string,
     owner: string,
+    guestId?: string,
   ): Promise<{ error?: string }> {
     const name = displayName(display);
-    if (!name) return { error: "Enter a name of up to 40 characters." };
+    if (!guestId && !name)
+      return { error: "Enter a name of up to 40 characters." };
     const normalized = normalizeCode(code);
     if (!/^[A-HJ-NP-Z2-9]{12}$/.test(normalized))
       return { error: "Check your invitation code." };
@@ -218,6 +250,7 @@ export class Room extends DurableObject<Env> {
       s.board.expires <= now ||
       s.brief.closed ||
       !grant ||
+      (grant.guestHours ? grant.id !== guestId : !!guestId) ||
       !s.grants.some((g) => g.user === owner && g.role === "host")
     )
       return {
@@ -226,19 +259,17 @@ export class Room extends DurableObject<Env> {
       };
     if (s.grants.some((g) => g.user === user))
       return { error: "You already have access." };
-    let label = name;
-    for (
-      let n = 2;
-      s.grants.some(
-        (g) => g.user && g.name.toLowerCase() === label.toLowerCase(),
-      );
-      n++
-    ) {
-      label = name.slice(0, 35) + " (" + n + ")";
-    }
+    if (!grant.guestHours) grant.name = availableName(s.grants, name, now);
     grant.user = user;
-    grant.name = label;
     delete grant.digest;
+    if (grant.guestHours) {
+      grant.expires = Math.min(
+        s.board.expires,
+        now + grant.guestHours * 3600000,
+      );
+      this.save(s);
+      return {};
+    }
     delete grant.expires;
     await this.updateDirectory(s);
     return {};
@@ -257,7 +288,8 @@ export class Room extends DurableObject<Env> {
     if (!s || s.board.expires <= now)
       return failure("Board unavailable or expired.", 404);
     const { grants, brief } = s;
-    const me = grants.find((g) => g.user === actor.id);
+    const me = grants.find((g) => g.user === actor.id && active(g, now));
+    if (me?.guestHours) actor.until = me.expires!;
     if (action === "member") return Response.json({ member: !!me });
     if (!me) return failure("You no longer have access.", 403);
     if (action === "live") return this.openRoom(s, actor, me, now);
@@ -334,10 +366,16 @@ export class Room extends DurableObject<Env> {
     const peer = {
       id: crypto.randomUUID(),
       name: grant.name,
+      guest: !!grant.guestHours,
       role: grant.role,
     };
     const until = Math.min(actor.until, now + 5 * 60_000);
-    ws.serializeAttachment({ user: actor.id, peer, until });
+    ws.serializeAttachment({
+      user: actor.id,
+      peer,
+      until,
+      guestUntil: grant.expires,
+    });
     this.ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair(heartbeatRequest, heartbeatReply),
     );
@@ -358,8 +396,14 @@ export class Room extends DurableObject<Env> {
   }
   private directory(grants: Grant[], now: number) {
     const people: Person[] = grants
-      .filter((g) => g.user || (g.expires ?? 0) > now)
-      .map((g) => ({ id: g.id, name: g.name, role: g.role, pending: !g.user }));
+      .filter((g) => active(g, now))
+      .map((g) => ({
+        id: g.id,
+        name: participantLabel(g.name, !!g.guestHours),
+        role: g.role,
+        pending: !g.user,
+        guestUntil: g.guestHours && g.user ? g.expires : undefined,
+      }));
     return Response.json({
       people,
       shots: this.sql
@@ -382,11 +426,23 @@ export class Room extends DurableObject<Env> {
     if (action === "invite") {
       if (brief.closed || (role !== "viewer" && role !== "editor"))
         return failure("Choose a role for an open interview.");
-      s.grants = grants.filter((g) => g.user || (g.expires ?? 0) > now);
+      s.grants = grants.filter((g) => active(g, now));
       if (s.grants.length >= 32) return failure("Room is full.");
       const id = crypto.randomUUID();
-      const name = "Invite " + id.slice(0, 6);
-      s.grants.push({ id, name, role, digest, expires: now + day });
+      const guest = body.guest === true;
+      const guestHours = guest ? Number(body.hours ?? 2) : undefined;
+      if (
+        guestHours !== undefined &&
+        (!Number.isInteger(guestHours) || guestHours < 1 || guestHours > 24)
+      )
+        return failure("Choose between 1 and 24 hours.");
+      const requested = guest
+        ? displayName(body.name)
+        : "Invite " + id.slice(0, 6);
+      if (!requested)
+        return failure("Enter a guest name of up to 40 characters.");
+      const name = guest ? availableName(s.grants, requested, now) : requested;
+      s.grants.push({ id, name, role, digest, guestHours, expires: now + day });
       this.save(s);
       return Response.json({
         code: secret.match(/.{4}/g)!.join("-"),
@@ -399,8 +455,9 @@ export class Room extends DurableObject<Env> {
       else return failure("Unknown role");
       if (target.user) {
         this.disconnect(target.user, role === "remove" ? 4003 : 4001);
-        await this.updateDirectory(s);
-      } else this.save(s);
+      }
+      if (target.user && !target.guestHours) await this.updateDirectory(s);
+      else this.save(s);
       return Response.json({ ok: true });
     }
     return failure("Unknown recipient.");
@@ -441,8 +498,9 @@ export class Room extends DurableObject<Env> {
       c = attachment(ws),
       s = this.state();
     if (!s || s.board.expires <= now) return ws.close(4003, "Expired");
-    if (c.until <= now) return ws.close(4001, "Renew session");
-    const grant = s.grants.find((g) => g.user === c.user);
+    if (c.until <= now)
+      return closeLease(ws, (c.guestUntil ?? Infinity) <= now);
+    const grant = s.grants.find((g) => g.user === c.user && active(g, now));
     if (!grant || grant.role !== c.peer.role)
       return ws.close(4003, "Access changed");
     const second = Math.floor(now / 1000);

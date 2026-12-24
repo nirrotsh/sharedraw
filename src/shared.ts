@@ -21,11 +21,16 @@ export interface Person {
   id: string;
   role: Role;
   pending: boolean;
+  guestUntil?: number;
 }
 export interface Peer {
+  guest?: boolean;
   id: string;
   name: string;
   role: Role;
+}
+export function participantLabel(name: string, guest = false) {
+  return guest ? name + " [Guest]" : name;
 }
 export interface Snapshot {
   id: string;

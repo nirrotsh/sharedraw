@@ -59,6 +59,13 @@ export class LocalRoom extends Room {
    this.ctx.storage.sql.exec("UPDATE meta SET value=json_insert(value,'$.grants[#]',json(?))",JSON.stringify({id:"legacy-grant",name:"Old editor",role:"editor",user:"legacy-editor"}))
  }
  async expireInvitation(){
+   const sockets=this.ctx.getWebSockets()
+   const deadline=JSON.parse(this.ctx.storage.sql.exec("SELECT value FROM meta").one().value).grants[1].expires
+   for(const ws of sockets) {
+     const lease=ws.deserializeAttachment()
+     if(lease.guestUntil!==deadline || lease.until>deadline) throw Error("Guest lease exceeds grant")
+     ws.serializeAttachment({...lease,until:0,guestUntil:0})
+   }
    this.ctx.storage.sql.exec("UPDATE meta SET value=json_set(value,'$.grants[1].expires',0)")
  }
  async exerciseExpiry(){
@@ -115,7 +122,9 @@ export default {
    return room.fetch("https://room/live",{headers:{"X-Actor":actor,Upgrade:"websocket"}})
  }
  if(path==='/test-invitation'){
-   await env.ROOMS.getByName(new URL(request.url).searchParams.get("id")).expireInvitation()
+   const room=env.ROOMS.getByName(new URL(request.url).searchParams.get("id"))
+   await room.expireInvitation()
+   await room.flushDirectory()
    return new Response("done")
  }
  if(path==='/test-expire')return Response.json(await env.ROOMS.getByName('old').exerciseExpiry())
@@ -403,6 +412,107 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   const [entry] = await boards(owner);
   assert.equal(entry.expires - entry.created, 7 * 86400000);
   const shortPath = "boards/" + temporary.id + "/";
+  const guestInvite = { role: "editor", guest: true, name: "Alex" };
+  assert.equal(
+    (await post(shortPath + "invite", { ...guestInvite, hours: 0 }, owner))
+      .status,
+    400,
+  );
+  for (const invalid of [
+    { hours: 25 },
+    { hours: 1.5 },
+    { name: " " },
+    { name: "x".repeat(41) },
+  ])
+    assert.equal(
+      (await post(shortPath + "invite", { ...guestInvite, ...invalid }, owner))
+        .status,
+      400,
+    );
+  assert.equal((await post(shortPath + "member?guest=oops", {})).status, 400);
+  const pass = await (
+    await post(shortPath + "invite", { ...guestInvite, hours: 3 }, owner)
+  ).json();
+  const duplicate = await (
+    await post(shortPath + "invite", guestInvite, owner)
+  ).json();
+  assert.equal(duplicate.name, "Alex (2)");
+  assert.equal(
+    (
+      await post(
+        shortPath + "access",
+        { id: duplicate.id, role: "remove" },
+        owner,
+      )
+    ).status,
+    200,
+  );
+  const guestPath = (action) => shortPath + action + "?guest=" + pass.id;
+  assert.equal((await post(guestPath("join"), pass)).status, 401);
+  const browser = cookies(await post(guestPath("member"), {}));
+  assert.equal((await post(shortPath + "join", pass, editor)).status, 403);
+  const earliestExpiry = Date.now() + 3 * 3600000;
+  assert.equal((await post(guestPath("join"), pass, browser)).status, 200);
+  assert.equal(
+    await db
+      .prepare("SELECT 1 FROM board_members WHERE board_id=?")
+      .bind(temporary.id)
+      .first(),
+    null,
+  );
+  const { people: guests } = await (
+    await get(shortPath + "people", owner)
+  ).json();
+  const { guestUntil } = guests.find((person) => person.id === pass.id);
+  assert.ok(
+    guestUntil >= earliestExpiry && guestUntil <= Date.now() + 3 * 3600000,
+  );
+  const guestAccess = async () =>
+    (await (await post(guestPath("member"), {}, browser)).json()).member;
+  assert.equal(await guestAccess(), true);
+  for (const action of [
+    "access",
+    "end",
+    "delete",
+    "invite",
+    "timer",
+    "snapshot",
+    "download",
+  ])
+    assert.equal(
+      (await post(guestPath(action), {}, browser)).status,
+      403,
+      action,
+    );
+  assert.equal((await get(guestPath("people"), browser)).status, 403);
+  const liveGuest = await mf.dispatchFetch(
+    origin + "/api/" + guestPath("live"),
+    { headers: { Upgrade: "websocket", Origin: origin, Cookie: browser } },
+  );
+  const socket = liveGuest.webSocket;
+  const initial = new Promise((resolve) =>
+    socket.addEventListener("message", (e) => resolve(JSON.parse(e.data)), {
+      once: true,
+    }),
+  );
+  const closed = new Promise((resolve) =>
+    socket.addEventListener("close", (e) => resolve(e.code), { once: true }),
+  );
+  socket.accept();
+  const { peer } = await initial;
+  const renewGuest = async () =>
+    (await post(guestPath("renew"), { peer: peer.id }, browser)).status;
+  assert.equal(await renewGuest(), 200);
+  assert.equal(
+    (await mf.dispatchFetch(origin + "/test-invitation?id=" + temporary.id))
+      .status,
+    200,
+  );
+  assert.equal(await guestAccess(), false);
+  assert.equal(await renewGuest(), 403);
+  assert.equal(await closed, 4003);
+  socket.close();
+  assert.equal((await post(guestPath("join"), pass, browser)).status, 403);
   const unused = await (
     await post(shortPath + "invite", { role: "viewer" }, owner)
   ).json();

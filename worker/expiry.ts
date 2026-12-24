@@ -19,6 +19,14 @@ export async function scheduleEarlier(storage: AlarmStorage, at: number) {
   if (pending === null || pending > at) await storage.setAlarm(at);
 }
 
+export function closeLease(ws: WebSocket, expired: boolean) {
+  try {
+    ws.close(expired ? 4003 : 4001, expired ? "Expired" : "Renew session");
+  } catch {
+    // A failed transport must not interrupt delivery to the remaining peers.
+  }
+}
+
 export function hasConnectionSlot(
   sockets: WebSocket[],
   user: string,
@@ -30,7 +38,7 @@ export function hasConnectionSlot(
     if (ws.readyState !== 1) continue;
     const lease = ws.deserializeAttachment();
     if (!Number.isFinite(lease?.until) || lease.until <= now) {
-      ws.close(4001, "Renew session");
+      closeLease(ws, lease?.guestUntil <= now);
       continue;
     }
     total++;
@@ -48,24 +56,19 @@ export async function handleAlarm(
   const expired = expires <= now;
   let next = expires;
   for (const socket of sockets) {
-    let until = 0;
+    let until = 0,
+      guestExpired = false;
     if (!expired) {
       try {
-        const lease = socket.deserializeAttachment()?.until;
-        if (Number.isFinite(lease)) until = lease;
+        const lease = socket.deserializeAttachment();
+        guestExpired = lease?.guestUntil <= now;
+        if (Number.isFinite(lease?.until)) until = lease.until;
       } catch {
         /* An unreadable lease must be reauthorized. */
       }
     }
-    if (expired || until <= now) {
-      try {
-        socket.close(
-          expired ? 4003 : 4001,
-          expired ? "Expired" : "Renew session",
-        );
-      } catch {
-        /* A closing socket must not prevent cleanup. */
-      }
+    if (expired || guestExpired || until <= now) {
+      closeLease(socket, expired || guestExpired);
     } else next = Math.min(next, until);
   }
   if (expired) await storage.deleteAll();

@@ -44,6 +44,7 @@ async function signIn(page: Page, identity: { name: string; email: string }) {
 }
 async function invite(page: Page, role: string) {
   await page.getByRole("button", { name: "Share" }).click();
+  await page.getByLabel("Invite as").selectOption("account");
   await page.getByLabel("Permission").selectOption(role);
   await page.getByText("Generate access key").click();
   const url = await page.getByLabel("Board link").inputValue();
@@ -686,4 +687,107 @@ test("a creation retry clears the previous error while keeping the draft", async
     releaseRetry();
   }
   await ready(page, "owner");
+});
+
+test("named guest can rejoin but cannot share or reuse the key elsewhere", async ({
+  page,
+  browser,
+}) => {
+  await login(page);
+  await page.getByText("Use example").click();
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  await page.getByRole("button", { name: "Share" }).click();
+  await page.getByLabel("Guest name").fill("Alex");
+  await expect(page.getByLabel("Hours")).toHaveValue("2");
+  await page.getByText("Generate access key").click();
+  const url = await page.getByLabel("Board link").inputValue();
+  const code = await page.getByLabel("Access key").inputValue();
+  await page.keyboard.press("Escape");
+  const context = await browser.newContext();
+  const guest = await context.newPage(),
+    other = await browser.newPage();
+  // Hold one tab's initial cookie response while a second opens the same invitation.
+  const tab = await guest.context().newPage();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await tab.route("**/member?guest=*", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const started = tab.waitForRequest((r) => r.url().includes("/member?guest="));
+  await tab.goto(url);
+  await started;
+  await guest.goto(url);
+  try {
+    await expect
+      .poll(() =>
+        guest.evaluate(
+          async () => (await navigator.locks.query()).pending?.length,
+        ),
+      )
+      .toBe(1);
+  } finally {
+    release();
+  }
+  await expect(tab.getByLabel("Access key")).toBeVisible();
+  await tab.close();
+  await other.route("**/member?guest=*", (route) => route.abort(), {
+    times: 1,
+  });
+  await other.goto(url);
+  await other.getByRole("link", { name: "Reopen invitation" }).click();
+  for (const p of [guest, other]) {
+    await p.getByLabel("Access key").fill(code);
+    await p.getByRole("button", { name: "Join board" }).click();
+    if (p === guest) await ready(p, "editor");
+  }
+  await expect(other.getByRole("alert")).toContainText("already used");
+  for (const p of [guest, page])
+    await expect(p.locator(".guest-name")).toHaveText("Alex [Guest]");
+  await expect(
+    guest.getByRole("button", { name: "Share", exact: true }),
+  ).toHaveCount(0);
+  const link = new URL(url);
+  const endpoint =
+    link.origin +
+    link.pathname.replace("/board/", "/api/boards/") +
+    "/invite" +
+    link.search;
+  expect(
+    (
+      await guest.request.post(endpoint, {
+        headers: { Origin: link.origin },
+        data: { role: "editor" },
+      })
+    ).status(),
+  ).toBe(403);
+  await guest.getByText("Redirect flow").click();
+  await expect(
+    page.getByRole("checkbox", { name: "Redirect flow" }),
+  ).toBeChecked();
+  await guest.getByText("Database", { exact: true }).click();
+  await expect.poll(() => readScene(page)).toContain("Database");
+  await guest.reload();
+  await ready(guest, "editor");
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect(page.getByText(/^Until /)).toBeVisible();
+  await page.getByLabel("Role for Alex [Guest]").selectOption("viewer");
+  await ready(guest, "viewer");
+  expect(
+    (
+      await guest.request.post(endpoint.replace("/invite?", "/check?"), {
+        headers: { Origin: link.origin },
+        data: { index: 0, done: false },
+      })
+    ).status(),
+  ).toBe(403);
+  await page.getByTitle("Remove access").click();
+  await expect(guest.getByRole("alert")).toBeVisible();
+  await guest.reload();
+  await expect(guest.getByLabel("Access key")).toBeVisible();
+  await context.close();
+  await other.close();
 });

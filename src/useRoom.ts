@@ -7,6 +7,7 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import type { OrderedExcalidrawElement as Shape } from "@excalidraw/excalidraw/element/types";
 import {
+  participantLabel,
   heartbeatRequest,
   type RoomEvent,
   allowedTypes,
@@ -14,7 +15,7 @@ import {
   type Brief,
   type Peer,
 } from "./shared";
-import { ApiError, boardId, boardApi } from "./api";
+import { ApiError, boardId, boardApi, guestQuery } from "./api";
 import { SceneSync } from "./sync";
 type Info = { board: Board; brief: Brief; peer: Peer };
 export function useRoom(editor: ExcalidrawImperativeAPI | null) {
@@ -161,7 +162,8 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
           location.host +
           "/api/boards/" +
           boardId +
-          "/live",
+          "/live" +
+          guestQuery,
       );
       watchProgress();
       socket.onmessage = (event) => {
@@ -205,7 +207,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
             if (peer.id !== self)
               cursors.set(peer.id as SocketId, {
                 ...cursors.get(peer.id as SocketId),
-                username: peer.name,
+                username: participantLabel(peer.name, peer.guest),
               });
           editor!.updateScene({ collaborators: new Map(cursors) });
         } else if (msg.type === "pointer") {

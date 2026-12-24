@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useEffect } from "react";
 import { LogOut } from "lucide-react";
-import { api, boardId, boardApi, type Account } from "./api";
+import { api, boardId, boardApi, guestId, type Account } from "./api";
 import { Brand } from "./Poster";
 import { Login } from "./Login";
 import { Home, Join } from "./Home";
@@ -13,11 +13,17 @@ function App() {
   const [error, setError] = useState("");
   useEffect(() => {
     async function load() {
-      const me = await api("me");
+      const me = guestId ? { user: null, google: false } : await api("me");
+      // Serialize first visits so two tabs cannot overwrite each other's guest cookie.
+      const membership = () => boardApi("member", {});
       const member = !!(
-        me.user &&
+        (guestId || me.user) &&
         boardId &&
-        (await boardApi("member", {})).member
+        (
+          await (guestId && navigator.locks
+            ? navigator.locks.request("sharedraw-guest", membership)
+            : membership())
+        ).member
       );
       setAccount({ ...me, member });
     }
@@ -36,18 +42,37 @@ function App() {
       <div className="center">
         <section>
           <p role="alert">{error}</p>
-          <a href="/">Return home</a>
+          {guestId ? (
+            <a href={location.href}>Reopen invitation</a>
+          ) : (
+            <a href="/">Return home</a>
+          )}
         </section>
       </div>
     );
   if (!account) return <div className="center">Opening ShareDraw…</div>;
-  if (!account.user) return <Login configured={account.google} />;
+
   if (account.member)
     return (
       <Suspense fallback={<div className="center">Opening board…</div>}>
         <Room />
       </Suspense>
     );
+  if (guestId)
+    return (
+      <div className="center">
+        <section className="card">
+          <Brand />
+          <h2>Join as a guest</h2>
+          <p>
+            Enter the code from the board owner. Use this browser to rejoin
+            during your visit.
+          </p>
+          <Join />
+        </section>
+      </div>
+    );
+  if (!account.user) return <Login configured={account.google} />;
   return (
     <>
       <header>
