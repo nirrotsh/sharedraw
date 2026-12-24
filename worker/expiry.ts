@@ -20,7 +20,11 @@ export async function scheduleEarlier(storage: AlarmStorage, at: number) {
 }
 
 export function closeLease(ws: WebSocket, expired: boolean) {
-  ws.close(expired ? 4003 : 4001, expired ? "Expired" : "Renew session");
+  try {
+    ws.close(expired ? 4003 : 4001, expired ? "Expired" : "Renew session");
+  } catch {
+    // A failed transport must not interrupt delivery to the remaining peers.
+  }
 }
 
 export function hasConnectionSlot(
@@ -64,11 +68,7 @@ export async function handleAlarm(
       }
     }
     if (expired || guestExpired || until <= now) {
-      try {
-        closeLease(socket, expired || guestExpired);
-      } catch {
-        /* A closing socket must not prevent cleanup. */
-      }
+      closeLease(socket, expired || guestExpired);
     } else next = Math.min(next, until);
   }
   if (expired) await storage.deleteAll();

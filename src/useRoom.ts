@@ -7,6 +7,7 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import type { OrderedExcalidrawElement as Shape } from "@excalidraw/excalidraw/element/types";
 import {
+  participantLabel,
   heartbeatRequest,
   type RoomEvent,
   allowedTypes,
@@ -206,7 +207,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
             if (peer.id !== self)
               cursors.set(peer.id as SocketId, {
                 ...cursors.get(peer.id as SocketId),
-                username: peer.name + (peer.guest ? " [Guest]" : ""),
+                username: participantLabel(peer.name, peer.guest),
               });
           editor!.updateScene({ collaborators: new Map(cursors) });
         } else if (msg.type === "pointer") {

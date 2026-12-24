@@ -29,6 +29,9 @@ export interface Peer {
   name: string;
   role: Role;
 }
+export function participantLabel(name: string, guest = false) {
+  return guest ? name + " [Guest]" : name;
+}
 export interface Snapshot {
   id: string;
   time: number;

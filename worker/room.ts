@@ -11,6 +11,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
 import { failure } from "./http";
 import {
+  participantLabel,
   type RoomEvent,
   heartbeatRequest,
   heartbeatReply,
@@ -39,6 +40,20 @@ type Grant = {
   expires?: number;
 };
 const active = (grant: Grant, now: number) => (grant.expires ?? Infinity) > now;
+// Reserve guest names when issuing the code so pending invitations are distinguishable.
+function availableName(grants: Grant[], requested: string, now: number) {
+  const taken = new Set(
+    grants
+      .filter((g) => (g.user || g.guestHours) && active(g, now))
+      .map((g) => g.name.toLowerCase()),
+  );
+  let label = requested;
+  for (let n = 2; taken.has(label.toLowerCase()); n++) {
+    label =
+      requested.slice(0, 35).replace(/[\uD800-\uDBFF]$/, "") + " (" + n + ")";
+  }
+  return label;
+}
 type State = {
   directoryPending?: boolean;
   modified?: number;
@@ -244,23 +259,8 @@ export class Room extends DurableObject<Env> {
       };
     if (s.grants.some((g) => g.user === user))
       return { error: "You already have access." };
-    const requested = grant.guestHours ? grant.name : name;
-    let label = requested;
-    for (
-      let n = 2;
-      s.grants.some(
-        (g) =>
-          g.user &&
-          active(g, now) &&
-          g.name.toLowerCase() === label.toLowerCase(),
-      );
-      n++
-    ) {
-      label =
-        requested.slice(0, 35).replace(/[\uD800-\uDBFF]$/, "") + " (" + n + ")";
-    }
+    if (!grant.guestHours) grant.name = availableName(s.grants, name, now);
     grant.user = user;
-    grant.name = label;
     delete grant.digest;
     if (grant.guestHours) {
       grant.expires = Math.min(
@@ -399,7 +399,7 @@ export class Room extends DurableObject<Env> {
       .filter((g) => active(g, now))
       .map((g) => ({
         id: g.id,
-        name: g.name + (g.guestHours ? " [Guest]" : ""),
+        name: participantLabel(g.name, !!g.guestHours),
         role: g.role,
         pending: !g.user,
         guestUntil: g.guestHours && g.user ? g.expires : undefined,
@@ -436,8 +436,12 @@ export class Room extends DurableObject<Env> {
         (!Number.isInteger(guestHours) || guestHours < 1 || guestHours > 24)
       )
         return failure("Choose between 1 and 24 hours.");
-      const name = guest ? displayName(body.name) : "Invite " + id.slice(0, 6);
-      if (!name) return failure("Enter a guest name of up to 40 characters.");
+      const requested = guest
+        ? displayName(body.name)
+        : "Invite " + id.slice(0, 6);
+      if (!requested)
+        return failure("Enter a guest name of up to 40 characters.");
+      const name = guest ? availableName(s.grants, requested, now) : requested;
       s.grants.push({ id, name, role, digest, guestHours, expires: now + day });
       this.save(s);
       return Response.json({

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { inviteCode, normalizeCode, displayName } from "../../worker/access.ts";
 import {
+  closeLease,
   handleAlarm,
   hasConnectionSlot,
   sweepDirectory,
@@ -19,6 +20,14 @@ test("chat codes accept pasted separators and display names are bounded", () => 
   assert.equal(displayName("   Alex   "), "Alex");
   assert.equal(displayName("A".repeat(41)), "");
   assert.equal(displayName("A\nB"), "");
+});
+test("closing a disconnected guest does not interrupt broadcasts", () => {
+  const socket = {
+    close() {
+      throw Error("already gone");
+    },
+  } as unknown as WebSocket;
+  assert.doesNotThrow(() => closeLease(socket, true));
 });
 test("lease alarm closes stale sockets and never schedules later than board expiry", async () => {
   const calls: number[] = [];

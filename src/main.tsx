@@ -42,7 +42,11 @@ function App() {
       <div className="center">
         <section>
           <p role="alert">{error}</p>
-          <a href="/">Return home</a>
+          {guestId ? (
+            <a href={location.href}>Reopen invitation</a>
+          ) : (
+            <a href="/">Return home</a>
+          )}
         </section>
       </div>
     );

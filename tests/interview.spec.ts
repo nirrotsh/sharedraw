@@ -734,7 +734,11 @@ test("named guest can rejoin but cannot share or reuse the key elsewhere", async
   }
   await expect(tab.getByLabel("Access key")).toBeVisible();
   await tab.close();
+  await other.route("**/member?guest=*", (route) => route.abort(), {
+    times: 1,
+  });
   await other.goto(url);
+  await other.getByRole("link", { name: "Reopen invitation" }).click();
   for (const p of [guest, other]) {
     await p.getByLabel("Access key").fill(code);
     await p.getByRole("button", { name: "Join board" }).click();

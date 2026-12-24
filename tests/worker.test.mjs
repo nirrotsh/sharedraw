@@ -60,7 +60,12 @@ export class LocalRoom extends Room {
  }
  async expireInvitation(){
    const sockets=this.ctx.getWebSockets()
-   for(const ws of sockets) ws.serializeAttachment({...ws.deserializeAttachment(),until:0,guestUntil:0})
+   const deadline=JSON.parse(this.ctx.storage.sql.exec("SELECT value FROM meta").one().value).grants[1].expires
+   for(const ws of sockets) {
+     const lease=ws.deserializeAttachment()
+     if(lease.guestUntil!==deadline || lease.until>deadline) throw Error("Guest lease exceeds grant")
+     ws.serializeAttachment({...lease,until:0,guestUntil:0})
+   }
    this.ctx.storage.sql.exec("UPDATE meta SET value=json_set(value,'$.grants[1].expires',0)")
  }
  async exerciseExpiry(){
@@ -428,12 +433,33 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   const pass = await (
     await post(shortPath + "invite", { ...guestInvite, hours: 3 }, owner)
   ).json();
+  const duplicate = await (
+    await post(shortPath + "invite", guestInvite, owner)
+  ).json();
+  assert.equal(duplicate.name, "Alex (2)");
+  assert.equal(
+    (
+      await post(
+        shortPath + "access",
+        { id: duplicate.id, role: "remove" },
+        owner,
+      )
+    ).status,
+    200,
+  );
   const guestPath = (action) => shortPath + action + "?guest=" + pass.id;
   assert.equal((await post(guestPath("join"), pass)).status, 401);
   const browser = cookies(await post(guestPath("member"), {}));
   assert.equal((await post(shortPath + "join", pass, editor)).status, 403);
   const earliestExpiry = Date.now() + 3 * 3600000;
   assert.equal((await post(guestPath("join"), pass, browser)).status, 200);
+  assert.equal(
+    await db
+      .prepare("SELECT 1 FROM board_members WHERE board_id=?")
+      .bind(temporary.id)
+      .first(),
+    null,
+  );
   const { people: guests } = await (
     await get(shortPath + "people", owner)
   ).json();
@@ -477,7 +503,11 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   const renewGuest = async () =>
     (await post(guestPath("renew"), { peer: peer.id }, browser)).status;
   assert.equal(await renewGuest(), 200);
-  await mf.dispatchFetch(origin + "/test-invitation?id=" + temporary.id);
+  assert.equal(
+    (await mf.dispatchFetch(origin + "/test-invitation?id=" + temporary.id))
+      .status,
+    200,
+  );
   assert.equal(await guestAccess(), false);
   assert.equal(await renewGuest(), 403);
   assert.equal(await closed, 4003);

@@ -35,7 +35,12 @@ import {
 } from "lucide-react";
 import { boardApi, boardId, guestId } from "./api";
 import { useRoom } from "./useRoom";
-import type { Brief, Person, Snapshot } from "./shared";
+import {
+  participantLabel,
+  type Brief,
+  type Person,
+  type Snapshot,
+} from "./shared";
 import "./room.css";
 Object.assign(window, { EXCALIDRAW_ASSET_PATH: "/" });
 function Modal({
@@ -467,7 +472,7 @@ export default function Room() {
               <span
                 className="guest-name"
                 key={p.id}
-                title={p.name + " [Guest]"}
+                title={participantLabel(p.name, true)}
               >
                 <b>{p.name}</b> [Guest]
               </span>
