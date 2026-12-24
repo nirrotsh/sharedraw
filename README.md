@@ -37,3 +37,13 @@ npm test
 The suite runs unit tests, a bundled Worker integration test and browser interviews. Google OAuth is simulated in the test process, so tests require no provider credentials. Stop the dev server before testing. The suite uses port 8787 and isolated in-memory storage. With Chrome installed, use `CHROME_CHANNEL=chrome npm test` to skip downloading Chromium.
 
 See [deployment, provider setup and operating limits](PLAN.md) before hosting an interview.
+
+### Performance measurements
+
+Run `npm run --silent bench > results.json` with Node 24 after `npm ci`.
+Each case warms up for 20 iterations and reports median and p95 milliseconds
+over 100 more. Fixed rectangles and increasing versions keep the work repeatable.
+The suite measures client sync, patch validation and in-memory scene changes
+at up to 2,000 shapes. Reconnect covers client initialization and copying.
+SQLite, network transit and browser rendering are outside these timings.
+Compare revisions on the same idle machine.
