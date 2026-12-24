@@ -33,7 +33,7 @@ import {
   ChevronLeft,
   FileText,
 } from "lucide-react";
-import { boardApi, boardId } from "./api";
+import { boardApi, boardId, guestId } from "./api";
 import { useRoom } from "./useRoom";
 import type { Brief, Person, Snapshot } from "./shared";
 import "./room.css";
@@ -427,17 +427,23 @@ export default function Room() {
       <div className="center">
         <section className="card">
           <p role="alert">{failure}</p>
-          <a href="/">Return home</a>
+          {guestId ? (
+            <a href={location.href}>Reopen invitation</a>
+          ) : (
+            <a href="/">Return home</a>
+          )}
         </section>
       </div>
     );
   return (
     <div className="workspace">
       <header>
-        <a href="/" className="row" title="Back to boards">
-          <ChevronLeft />
-          <img width="32" src="/mark.svg" alt="ShareDraw" />
-        </a>
+        {!guestId && (
+          <a href="/" className="row" title="Back to boards">
+            <ChevronLeft />
+            <img width="32" src="/mark.svg" alt="ShareDraw" />
+          </a>
+        )}
         <strong className="title">
           {info?.board.title || "Opening board…"}
         </strong>
@@ -450,7 +456,13 @@ export default function Room() {
         )}
         <div className="peers">
           {peers
-            .filter((p) => p.guest)
+            .filter(
+              (p, i, all) =>
+                p.guest &&
+                all.findIndex(
+                  (other) => other.guest && other.name === p.name,
+                ) === i,
+            )
             .map((p) => (
               <span
                 className="guest-name"

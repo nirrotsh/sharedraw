@@ -14,10 +14,16 @@ function App() {
   useEffect(() => {
     async function load() {
       const me = guestId ? { user: null, google: false } : await api("me");
+      // Serialize first visits so two tabs cannot overwrite each other's guest cookie.
+      const membership = () => boardApi("member", {});
       const member = !!(
         (guestId || me.user) &&
         boardId &&
-        (await boardApi("member", {})).member
+        (
+          await (guestId && navigator.locks
+            ? navigator.locks.request("sharedraw-guest", membership)
+            : membership())
+        ).member
       );
       setAccount({ ...me, member });
     }

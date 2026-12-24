@@ -206,7 +206,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
             if (peer.id !== self)
               cursors.set(peer.id as SocketId, {
                 ...cursors.get(peer.id as SocketId),
-                username: peer.name,
+                username: peer.name + (peer.guest ? " [Guest]" : ""),
               });
           editor!.updateScene({ collaborators: new Map(cursors) });
         } else if (msg.type === "pointer") {

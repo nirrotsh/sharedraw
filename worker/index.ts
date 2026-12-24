@@ -141,9 +141,13 @@ async function route(
   const room = env.ROOMS.getByName(id);
   if (guest) {
     // Establish the browser secret before redemption so a lost join response is recoverable.
+    const secure = url.protocol === "https:";
+    const prefix = secure ? "__Host-sd_guest=" : "sd_guest=";
     const cookie = request.headers
       .get("Cookie")
-      ?.match(/(?:^|; *)sd_guest=([a-f0-9-]{36})(?:;|$)/)?.[1];
+      ?.split(/; */)
+      .find((part) => part.startsWith(prefix))
+      ?.slice(prefix.length);
     const known = cookie && boardIdPattern.test(cookie);
     if (!known && action !== "member")
       return failure("Enable cookies and reopen the guest link.", 401);
@@ -164,10 +168,10 @@ async function route(
       // Refresh the cookie for later invitations. Each room enforces its own fixed deadline.
       response.headers.set(
         "Set-Cookie",
-        "sd_guest=" +
+        prefix +
           secret +
-          "; Path=/api/boards/; HttpOnly; SameSite=Strict; Max-Age=172800" +
-          (url.protocol === "https:" ? "; Secure" : ""),
+          "; Path=/; HttpOnly; SameSite=Strict; Max-Age=172800" +
+          (secure ? "; Secure" : ""),
       );
       return response;
     }
