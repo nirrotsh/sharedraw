@@ -61,22 +61,27 @@ jobs:
           cache-dependency-path: "*/package-lock.json"
       - name: Measure both revisions with the same harness
         run: |
-          cp head/scripts/bench.mjs base/scripts/
+          cp head/scripts/{bench,analyze}.mjs base/scripts/
           for revision in base head; do
             (
               cd "$revision"
               npm ci
-              npx vite build --manifest
+              node scripts/analyze.mjs > "../$revision-bundle.md"
+              cp test-results/bundle.json "../$revision-bundle.json"
               npx wrangler deploy --dry-run --outdir .wrangler/bundle
               node ../head/scripts/bundle-size.mjs > "../$revision-size.json"
               node scripts/bench.mjs > "../$revision-time.json"
             )
           done
       - name: Publish comparison
-        run: node head/scripts/performance-report.mjs >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          node head/scripts/performance-report.mjs >> "$GITHUB_STEP_SUMMARY"
+          cat head-bundle.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: performance
           path: |
             *-time.json
             *-size.json
+            *-bundle.json
+            *-bundle.md
