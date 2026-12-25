@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Show the current version and link to GitHub in the top bar.
+- License ShareDraw under the MIT License.
+
 ## 0.1.1 - 2026-12-25
 
 - Run lint, formatting, build and browser checks on pull requests ([#8](https://github.com/nirrotsh/sharedraw/pull/8)).

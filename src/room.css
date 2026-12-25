@@ -271,8 +271,11 @@ dialog label > select {
   margin-top: 6px;
 }
 @media (max-width: 760px) {
-  .workspace header:has(.guest-name) {
+  .workspace header {
     flex-wrap: wrap;
+  }
+  .workspace .title {
+    flex: 1 1 40%;
   }
   .peers:has(.guest-name) {
     order: 1;

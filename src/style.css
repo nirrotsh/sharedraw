@@ -116,6 +116,23 @@
     letter-spacing: -0.8px;
     width: max-content;
   }
+  .project-link {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 6px;
+    padding: 6px;
+    border-radius: 7px;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .project-link:hover,
+  .project-link:focus-visible {
+    color: var(--green);
+    background: #e3eee8;
+  }
   .lucide {
     width: 18px;
     height: 18px;
