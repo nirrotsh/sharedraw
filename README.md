@@ -8,6 +8,34 @@ A collaborative interview whiteboard with an optional brief, checklist, timer, a
 
 ShareDraw is available under the [MIT License](LICENSE). The [GitHub icon](https://github.com/simple-icons/simple-icons/blob/develop/icons/github.svg) comes from Simple Icons.
 
+## Performance history
+
+[Open the dashboard](https://nirrotsh.github.io/sharedraw/) or
+[browse the archive](https://github.com/nirrotsh/sharedraw/tree/performance-history).
+The dashboard separates main snapshots from imported PR runs. Use the metric,
+series and UTC date controls to inspect changes. Click a run or commit in the
+table for details.
+
+Each successful measurement on a push to main archives JSON samples in the
+performance-history branch. The first measured snapshot of a version becomes
+its release reference. PR checks compare with the latest main snapshot, the
+median of up to ten main snapshots, the current version reference and the
+commit in `scripts/history/baseline.txt`. Change this pin only in a reviewed PR
+with an explanation of the new baseline. Missing measurements show a dash.
+
+| Cumulative increase | Warning | Failure |
+| --- | ---: | ---: |
+| Gzipped JS | 5% | 10% |
+| CPU timings | 10% | 20% |
+| Browser startup | 15% | 25% |
+
+An overrun against any reference triggers the policy. Timing failures use
+the median of three independent measurement sets on the runner. Bundle sizes
+are checked directly. The separate same-runner PR comparison stays advisory.
+Startup is measured when the browser benchmark is present. Inspect runner
+and browser changes before interpreting timing shifts. The measurement check
+reports failures to GitHub. Repository merge requirements are managed separately.
+
 ## Versions
 
 Add a bullet under **Unreleased** in the [changelog](CHANGELOG.md) for each change.

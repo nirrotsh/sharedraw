@@ -1,0 +1,95 @@
+name: Performance history
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/checkout@v4
+        with:
+          ref: performance-history
+          path: archive
+          persist-credentials: false
+          sparse-checkout: docs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: node --test scripts/history/history.test.mjs
+      - run: npm ci
+      - run: npx vite build --manifest
+      - run: npx wrangler deploy --dry-run --outdir .wrangler/bundle
+      - if: hashFiles('tests/startup.bench.ts') != ''
+        run: npx playwright install --with-deps chromium
+      - run: node scripts/history/measure.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measurements
+          path: measurements/
+  record:
+    if: github.event_name == 'push'
+    needs: measure
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: performance-history
+          path: archive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: measurements
+          path: measurements
+      - name: Append results, retrying concurrent pushes
+        run: |
+          git -C archive config user.name github-actions[bot]
+          git -C archive config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3 4 5; do
+            git -C archive fetch origin performance-history
+            git -C archive reset --hard FETCH_HEAD
+            node scripts/history/record.mjs
+            git -C archive add docs releases raw
+            git -C archive diff --cached --quiet && exit 0
+            git -C archive commit -m "Record performance for $GITHUB_SHA"
+            git -C archive push origin HEAD:performance-history && exit 0
+          done
+          exit 1
+  dashboard:
+    needs: record
+    runs-on: ubuntu-latest
+    concurrency: sharedraw-performance-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: performance-history
+          persist-credentials: false
+          sparse-checkout: docs
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs
+      - id: deploy
+        uses: actions/deploy-pages@v4

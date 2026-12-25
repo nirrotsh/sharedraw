@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { compare, references } from "./metrics.mjs";
+test("rolling history excludes PRs and keeps release and fixed anchors", () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    kind: "main",
+    sha: String(i),
+    version: i < 8 ? "0.1.0" : "0.1.1",
+    values: { size: i + 1 },
+  }));
+  rows.push({ kind: "head", values: { size: 500 } });
+  const refs = references(rows, "0");
+  assert.deepEqual(
+    Object.values(refs).map((r) => r.size),
+    [12, 7.5, 9, 1],
+  );
+  assert.throws(() => references(rows, "absent"));
+});
+test("small PR changes accumulate against the fixed baseline", () => {
+  const [size] = compare([{ "gzip / Initial": 112 }], {
+    previous: { "gzip / Initial": 111 },
+    fixed: { "gzip / Initial": 100 },
+  });
+  assert.ok(size.fail);
+  assert.equal(size.confirm, false);
+});
+test("time budgets require confirmation and reject transient spikes", () => {
+  for (const [key, limit] of [
+    ["startup / board", 25],
+    ["cpu / sort", 20],
+  ]) {
+    const refs = { fixed: { [key]: 100 } };
+    const sample = (n) => ({ [key]: n });
+    const check = (...values) => compare(values.map(sample), refs)[0];
+    assert.ok(check(130).confirm);
+    assert.ok(!check(130, 100, 100).fail);
+    assert.ok(check(130, 105, 131).fail);
+    assert.ok(!check(100 + limit, 100 + limit, 100 + limit).fail);
+    assert.ok(check(100 + limit).warn);
+  }
+});

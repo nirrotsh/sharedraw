@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Archive main performance results and compare PRs with historical baselines.
+
 - Show the current version and link to GitHub in the top bar.
 - License ShareDraw under the MIT License.
 

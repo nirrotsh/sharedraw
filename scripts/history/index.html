@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ShareDraw · Performance history</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #f4f7f4;
+      color: #19352d;
+      margin: 0 auto;
+      padding: 36px 5vw;
+      max-width: 1160px;
+      font: 15px/1.5 system-ui;
+    }
+    a {
+      color: #006c51;
+    }
+    header,
+    form,
+    .stats {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    header {
+      justify-content: space-between;
+    }
+    header b {
+      letter-spacing: 0.12em;
+      font-size: 13px;
+    }
+    h1 {
+      font-size: clamp(26px, 5vw, 42px);
+      letter-spacing: -0.045em;
+      margin: 28px 0 18px;
+    }
+    label {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+      font-size: 13px;
+    }
+    select,
+    input {
+      font: inherit;
+      padding: 8px;
+      color: inherit;
+      background: white;
+      border: 1px solid #bbcfc5;
+      border-radius: 7px;
+      max-width: 100%;
+      min-width: 0;
+    }
+    section {
+      margin-top: 20px;
+      border-radius: 14px;
+      border: 1px solid #dce5de;
+      padding: 20px;
+      background: white;
+      overflow: auto;
+    }
+    .stats {
+      justify-content: space-between;
+    }
+    .stats b {
+      font-size: 22px;
+    }
+    svg {
+      width: 100%;
+      min-width: 530px;
+      display: block;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      text-align: left;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      padding: 9px;
+      border-bottom: 1px solid #e7ece7;
+    }
+    th {
+      font-size: 13px;
+    }
+    p,
+    small {
+      color: #52675e;
+    }
+    summary {
+      cursor: pointer;
+    }
+    button {
+      font: inherit;
+      color: #006c51;
+      border: none;
+      background: none;
+      cursor: pointer;
+    }
+    circle:focus,
+    circle:hover {
+      stroke: #002e24;
+      stroke-width: 3px;
+    }
+    #detail {
+      min-height: 24px;
+    }
+  </style>
+  <header>
+    <b>SHAREDRAW / ENGINEERING</b
+    ><a href="https://github.com/nirrotsh/sharedraw/tree/performance-history"
+      >Browse archive ↗</a
+    >
+  </header>
+  <h1>Performance history</h1>
+  <form id="filters">
+    <label>Metric<select id="metric"></select></label>
+    <label
+      >Series<select id="series">
+        <option value="main">Main commits</option>
+        <option value="head">PR heads</option>
+        <option value="base">PR bases</option>
+      </select></label
+    >
+    <label>From<input type="date" id="from" /></label>
+    <label>Through<input type="date" id="to" /></label>
+    <button type="reset">Reset</button>
+  </form>
+  <section>
+    <div class="stats">
+      <b id="latest">Loading…</b><span id="change"></span>
+    </div>
+    <div id="plot"></div>
+    <div id="detail" role="status"></div>
+    <small
+      >UTC · Lower is better. Version labels mark the first recorded sample of
+      each version.</small
+    >
+  </section>
+  <section>
+    <table>
+      <thead>
+        <tr>
+          <th>Time (UTC)</th>
+          <th>Version</th>
+          <th>Value</th>
+          <th>Commit</th>
+          <th>PR</th>
+          <th>Run</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+  <p>
+    Main starts with two verified snapshots reconstructed from matching PR
+    builds. Historical PR runs include reruns. Missing commit metadata is shown
+    as unknown. CPU and startup timings depend on runner conditions.
+  </p>
+  <script type="module">
+    const repo = "https://github.com/nirrotsh/sharedraw/",
+      $ = (id) => document.getElementById(id);
+    const history = await fetch("history.json", { cache: "no-cache" })
+      .then((r) => r.json())
+      .catch((e) => {
+        $("latest").textContent = "Could not load history";
+        throw e;
+      });
+    const metrics = [
+      ...new Set(history.flatMap((r) => Object.keys(r.values))),
+    ].sort();
+    for (const name of metrics) $("metric").add(new Option(name, name));
+    $("metric").value = "gzip / Additional room JS";
+    function draw() {
+      const key = $("metric").value,
+        unit = key.startsWith("gzip") ? " kB" : " ms";
+      const fmt = (n) =>
+        (unit === " kB" ? n / 1000 : n).toLocaleString("en", {
+          maximumSignificantDigits: 5,
+        }) + unit;
+      const utc = (r) => new Date(r.date).toISOString();
+      const all = history.filter(
+        (r) => r.kind === $("series").value && key in r.values,
+      );
+      const data = all.filter(
+        (r) =>
+          utc(r).slice(0, 10) >= $("from").value &&
+          (!$("to").value || utc(r).slice(0, 10) <= $("to").value),
+      );
+      $("rows").replaceChildren();
+      $("plot").replaceChildren();
+      $("detail").textContent = "";
+      $("change").textContent = "";
+      if (!data.length) {
+        $("latest").textContent = "No samples in this range";
+        return;
+      }
+      const vals = data.map((r) => r.values[key]),
+        max = Math.max(...vals) * 1.15;
+      $("latest").textContent = fmt(vals.at(-1));
+      $("change").textContent =
+        data.length +
+        " samples · " +
+        (100 * (vals.at(-1) / vals[0] - 1)).toFixed(1) +
+        "% from first";
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 900 256");
+      $("plot").append(svg);
+      function add(tag, attrs, text = "") {
+        const el = document.createElementNS(svg.namespaceURI, tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        el.textContent = text;
+        svg.append(el);
+        return el;
+      }
+      for (let i = 0; i <= 4; i++) {
+        const y = 215 - i * 46;
+        add("line", { x1: 110, x2: 850, y1: y, y2: y, stroke: "#dce5de" });
+        add(
+          "text",
+          { x: 0, y: y + 5, fill: "#52675e", "font-size": 13 },
+          fmt((max * i) / 4),
+        );
+      }
+      const points = data.map((r, i) => [
+        data.length === 1 ? 480 : 110 + (740 * i) / (data.length - 1),
+        215 - (184 * vals[i]) / max,
+      ]);
+      add("polyline", {
+        points: points.join(" "),
+        stroke: "#00775b",
+        "stroke-width": 3,
+        fill: "none",
+      });
+      data.forEach((r, i) => {
+        const [x, y] = points[i];
+        const info =
+          utc(r).slice(0, 19).replace("T", " ") +
+          " · " +
+          fmt(vals[i]) +
+          " · " +
+          r.environment;
+        const dot = add("circle", {
+          cx: x,
+          cy: y,
+          r: 5,
+          fill: "#00775b",
+          tabindex: 0,
+          "aria-label": info,
+        });
+        for (const e of ["focus", "mouseenter", "click"])
+          dot.addEventListener(e, () => {
+            $("detail").textContent = info;
+          });
+        if (r.version && all.find((s) => s.version === r.version) === r)
+          add(
+            "text",
+            { x, y: y - 13, "text-anchor": "middle", fill: "#965800" },
+            "v" + r.version,
+          );
+        if (i === 0 || i === data.length - 1)
+          add(
+            "text",
+            {
+              x,
+              y: 244,
+              "text-anchor": "middle",
+              fill: "#52675e",
+              "font-size": 13,
+            },
+            utc(r).slice(0, 16).replace("T", " "),
+          );
+        const tr = $("rows").insertRow(0);
+        function cell(value, url) {
+          const td = tr.insertCell();
+          const node = url ? td.appendChild(document.createElement("a")) : td;
+          if (url) node.href = repo + url;
+          node.textContent = value ?? "Unknown";
+        }
+        cell(utc(r).slice(0, 19).replace("T", " "));
+        cell(r.version);
+        cell(fmt(vals[i]));
+        cell(r.sha?.slice(0, 7), r.sha && "commit/" + r.sha);
+        cell(r.pr && "#" + r.pr, r.pr && "pull/" + r.pr);
+        cell(r.run, "actions/runs/" + r.run);
+        $("detail").textContent = info;
+      });
+    }
+    $("filters").onchange = draw;
+    $("filters").onreset = () =>
+      setTimeout(() => {
+        $("metric").value = "gzip / Additional room JS";
+        draw();
+      }, 0);
+    draw();
+  </script>
+</html>
