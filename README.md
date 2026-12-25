@@ -82,3 +82,18 @@ Size increases above 3% and time increases above 10% trigger a warning.
 Above 5% and 15% respectively, the report marks a budget overrun. These
 thresholds are advisory during calibration. Missing or invalid measurements
 fail the workflow. Confirm timing changes over repeated runs before acting.
+
+### Browser startup
+
+After installing Chromium as described above, run `npm run bench:startup`
+with port 8787 available. The benchmark starts a production build on a local
+test Worker. It creates an example board once, then measures 20 navigations
+per screen in fresh Chromium contexts. The browser process and Worker stay
+warm. Authenticated contexts reuse only test session state.
+
+Times start at navigation and end one frame after the sign-in or New board
+button is visible and enabled, or the board has a visible canvas and Live
+status. This measures readiness on loopback, excluding Google sign-in and
+real network latency. `test-results/startup.json` records times and decoded
+JavaScript file sizes by that point. Download the startup artifact from
+Actions for both revisions. The comparison is advisory during calibration.
