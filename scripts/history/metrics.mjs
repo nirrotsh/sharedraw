@@ -10,11 +10,13 @@ export function median(values) {
     2
   );
 }
-export function metrics(prefix) {
+export function metrics(prefix, control = false) {
   const result = {};
-  const sizes = read(prefix + "size.json"),
+  const sizes = control ? {} : read(prefix + "size.json"),
     times = read(prefix + "time.json");
-  assert.ok(Object.keys(sizes).length && Object.keys(times).length);
+  assert.ok(
+    (control || Object.keys(sizes).length) && Object.keys(times).length,
+  );
   for (const [name, value] of Object.entries(sizes))
     result["gzip / " + name] = value;
   for (const [name, value] of Object.entries(times))
@@ -57,9 +59,13 @@ export function references(history, pin) {
   };
 }
 
-export function compare(samples, refs) {
+export function compare(samples, refs, controls = []) {
   return Object.keys(samples[0]).map((name) => {
-    const values = samples.map((s) => s[name]);
+    const singleStartup =
+      name.startsWith("startup") && controls.length && !(name in controls[0]);
+    const values = (singleStartup ? samples.slice(0, 1) : samples).map(
+      (s) => s[name],
+    );
     assert.ok(values.every(Number.isFinite), name);
     const value = median(values);
     const size = name.startsWith("gzip");
@@ -73,12 +79,22 @@ export function compare(samples, refs) {
     );
     const breached = deltas.some((d) => d !== null && d > limit);
     const confirm = breached && !size && samples.length < 3;
-    const fail = breached && !confirm;
+    const ratios =
+      size || singleStartup
+        ? []
+        : controls.map((s, i) => (100 * (values[i] - s[name])) / s[name]);
+    assert.ok(ratios.every(Number.isFinite), name);
+    const paired = ratios.length ? median(ratios) : null;
+    const fail =
+      breached &&
+      !confirm &&
+      (size || (ratios.length === 3 && ratios.every((delta) => delta > limit)));
     return {
       name,
       value,
       deltas,
       confirm,
+      paired,
       fail,
       warn: deltas.some((d) => d !== null && d > warn),
     };

@@ -29,8 +29,8 @@ with an explanation of the new baseline. Missing measurements show a dash.
 | CPU timings | 10% | 20% |
 | Browser startup | 15% | 25% |
 
-An overrun against any reference triggers the policy. Timing failures use
-the median of three independent measurement sets on the runner. Bundle sizes
+An overrun against any reference triggers the policy. Timing failures require a historical median over budget and three paired
+runs that also exceed the limit against the pinned code on the same runner. Bundle sizes
 are checked directly. The separate same-runner PR comparison stays advisory.
 Startup is measured when the browser benchmark is present. Inspect runner
 and browser changes before interpreting timing shifts. The measurement check

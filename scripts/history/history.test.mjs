@@ -31,10 +31,18 @@ test("time budgets require confirmation and reject transient spikes", () => {
   ]) {
     const refs = { fixed: { [key]: 100 } };
     const sample = (n) => ({ [key]: n });
-    const check = (...values) => compare(values.map(sample), refs)[0];
+    const check = (...values) =>
+      compare(
+        values.map(sample),
+        refs,
+        values.map(() => sample(100)),
+      )[0];
     assert.ok(check(130).confirm);
     assert.ok(!check(130, 100, 100).fail);
-    assert.ok(check(130, 105, 131).fail);
+    assert.ok(!check(130, 105, 131).fail);
+    assert.ok(check(130, 132, 131).fail);
+    const slowMachine = [130, 131, 132].map(sample);
+    assert.ok(!compare(slowMachine, refs, slowMachine)[0].fail);
     assert.ok(!check(100 + limit, 100 + limit, 100 + limit).fail);
     assert.ok(check(100 + limit).warn);
   }

@@ -30,6 +30,18 @@ jobs:
       - run: npx wrangler deploy --dry-run --outdir .wrangler/bundle
       - if: hashFiles('tests/startup.bench.ts') != ''
         run: npx playwright install --with-deps chromium
+      - id: baseline
+        run: echo "sha=$(cat scripts/history/baseline.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.baseline.outputs.sha }}
+          path: control
+          persist-credentials: false
+      - name: Prepare the same benchmark harness on the pinned revision
+        run: |
+          cp scripts/bench.mjs control/scripts/
+          cp tests/{startup.config.ts,startup.bench.ts,sign-in.ts} control/tests/
+          npm ci --prefix control
       - run: node scripts/history/measure.mjs
       - uses: actions/upload-artifact@v4
         if: always()

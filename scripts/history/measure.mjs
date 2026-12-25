@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import {
-  existsSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
@@ -14,39 +13,56 @@ const pin = readFileSync("scripts/history/baseline.txt", "utf8").trim();
 const refs = references(history, pin);
 const dir = "measurements/";
 mkdirSync(dir, { recursive: true });
-function capture(file, script) {
+// Capture sizes before Playwright rebuilds dist without a manifest.
+const sizes = execFileSync(process.execPath, ["scripts/bundle-size.mjs"]);
+function sample(i, control = false, startup = true) {
+  const cwd = control ? "control" : ".";
+  const prefix = dir + (control ? "control-" : "") + i + "-";
   writeFileSync(
-    file,
-    execFileSync(process.execPath, ["scripts/" + script + ".mjs"]),
+    prefix + "time.json",
+    execFileSync(process.execPath, ["scripts/bench.mjs"], { cwd }),
   );
-}
-function sample(i) {
-  const prefix = dir + i + "-";
-  capture(prefix + "size.json", "bundle-size");
-  capture(prefix + "time.json", "bench");
-  if (existsSync("tests/startup.bench.ts")) {
-    execFileSync("npm", ["run", "bench:startup"], { stdio: "inherit" });
-    copyFileSync("test-results/startup.json", prefix + "startup.json");
+  if (startup) {
+    execFileSync(
+      "npx",
+      ["playwright", "test", "--config", "tests/startup.config.ts"],
+      { cwd, stdio: "inherit" },
+    );
+    copyFileSync(cwd + "/test-results/startup.json", prefix + "startup.json");
   }
-  return metrics(prefix);
+  return metrics(prefix, control);
 }
+writeFileSync(dir + "0-size.json", sizes);
 const samples = [sample(0)];
-if (compare(samples, refs).some((r) => r.confirm))
-  samples.push(sample(1), sample(2));
-const rows = compare(samples, refs);
+const controls = [];
+const initial = compare(samples, refs);
+if (initial.some((r) => r.confirm)) {
+  const startup = initial.some(
+    (r) => r.confirm && r.name.startsWith("startup"),
+  );
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) {
+      writeFileSync(dir + i + "-size.json", sizes);
+      samples.push(sample(i, false, startup));
+    }
+    controls.push(sample(i, true, startup));
+  }
+}
+const rows = compare(samples, refs, controls);
 const fmt = (n) => (n === null ? "—" : n.toFixed(1) + "%");
 const lines = [
   "## Cumulative performance",
   "",
-  "Percent change against main. Positive means slower or larger. Timing overruns trigger two additional runs.",
+  "Percent change against main. Positive means slower or larger. Timing overruns require confirmation against the pinned code on the same runner.",
   "",
-  "| Metric | Previous | Last 10 median | Version start | Fixed | Result |",
-  "|---|---:|---:|---:|---:|---|",
+  "| Metric | Previous | Last 10 median | Version start | Fixed | Paired | Result |",
+  "|---|---:|---:|---:|---:|---:|---|",
   ...rows.map((r) =>
     [
       "",
       r.name,
       ...r.deltas.map(fmt),
+      fmt(r.paired),
       r.fail ? "Over budget" : r.warn ? "Watch" : "OK",
       "",
     ].join(" | "),
