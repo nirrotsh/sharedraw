@@ -178,6 +178,16 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     });
   const get = (path, cookie = "") =>
     mf.dispatchFetch(origin + "/api/" + path, { headers: { Cookie: cookie } });
+  await t.test("API successes and errors prevent caching", async () => {
+    for (const [response, status] of [
+      [await get("me"), 200],
+      [await get("boards"), 401],
+      [await post("claim", {}, "", "https://other.example.com"), 403],
+    ]) {
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+    }
+  });
   for (const route of [
     "sign-in/email",
     "sign-up/email",
@@ -449,7 +459,28 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   );
   const guestPath = (action) => shortPath + action + "?guest=" + pass.id;
   assert.equal((await post(guestPath("join"), pass)).status, 401);
-  const browser = cookies(await post(guestPath("member"), {}));
+  const membership = await post(guestPath("member"), {});
+  const browser = cookies(membership);
+  await t.test(
+    "HTTPS guest cookies stay host-only and expire after two days",
+    async () => {
+      assert.equal(membership.status, 200);
+      assert.equal(membership.headers.get("Cache-Control"), "no-store");
+      const guestCookies = membership.headers
+        .getSetCookie()
+        .filter((c) => c.startsWith("__Host-sd_guest="));
+      assert.equal(guestCookies.length, 1);
+      const [pair, ...attributes] = guestCookies[0].split(/;\s*/);
+      assert.match(pair, /^__Host-sd_guest=.+$/);
+      assert.deepEqual(attributes.sort(), [
+        "HttpOnly",
+        "Max-Age=172800",
+        "Path=/",
+        "SameSite=Strict",
+        "Secure",
+      ]);
+    },
+  );
   assert.equal((await post(shortPath + "join", pass, editor)).status, 403);
   const earliestExpiry = Date.now() + 3 * 3600000;
   assert.equal((await post(guestPath("join"), pass, browser)).status, 200);
