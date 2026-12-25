@@ -57,3 +57,15 @@ The suite measures client sync, patch validation and in-memory scene changes
 at up to 2,000 shapes. Reconnect covers client initialization and copying.
 SQLite, network transit and browser rendering are outside these timings.
 Compare revisions on the same idle machine.
+
+The Performance workflow runs the head benchmark harness against both PR
+commits on one runner. The Actions job summary compares timings and gzipped
+bytes for the initial JavaScript, additional room imports and Worker bundle.
+Download the performance artifact to inspect the four JSON files. Run
+`node scripts/performance-report.mjs` from the repository root with those
+files in the current directory to reproduce the report.
+
+Size increases above 3% and time increases above 10% trigger a warning.
+Above 5% and 15% respectively, the report marks a budget overrun. These
+thresholds are advisory during calibration. Missing or invalid measurements
+fail the workflow. Confirm timing changes over repeated runs before acting.
