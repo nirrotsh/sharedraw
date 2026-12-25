@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "bench": "node scripts/bench.mjs",
     "setup": "node scripts/setup.mjs && wrangler d1 migrations apply DB --local --persist-to .wrangler/local",
     "dev": "npm run setup && npm run build && wrangler dev --local --ip 127.0.0.1 --persist-to .wrangler/local",
     "build": "vite build && node scripts/fonts.mjs",
