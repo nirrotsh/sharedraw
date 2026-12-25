@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 export default defineConfig({
   timeout: 90000,
-  testMatch:"**/*.spec.ts",
+  testMatch: "**/*.spec.ts",
   expect: { timeout: 10000 },
   use: {
     actionTimeout: 10000,
