@@ -1,9 +1,14 @@
+import { ProjectLink } from "./ProjectLink";
+
 export function Brand() {
   return (
-    <a href="/" className="brand">
-      <img src="/mark.svg" width="34" alt="" />
-      ShareDraw
-    </a>
+    <span className="row">
+      <a href="/" className="brand">
+        <img src="/mark.svg" width="34" alt="" />
+        ShareDraw
+      </a>
+      <ProjectLink />
+    </span>
   );
 }
 export function Poster() {

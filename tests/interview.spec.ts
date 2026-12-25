@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 async function login(
   page: Page,
@@ -790,4 +791,46 @@ test("named guest can rejoin but cannot share or reuse the key elsewhere", async
   await expect(guest.getByLabel("Access key")).toBeVisible();
   await context.close();
   await other.close();
+});
+
+test("the GitHub link shows the package version across screens", async ({
+  page,
+}) => {
+  const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+  const link = page.getByRole("link", { name: /on GitHub/ });
+  async function checkLink() {
+    await expect(link).toHaveText("v" + version);
+    await expect(link).toHaveAttribute(
+      "href",
+      "https://github.com/nirrotsh/sharedraw",
+    );
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        link
+          .locator("img")
+          .evaluate((img) => (img as HTMLImageElement).naturalWidth),
+      )
+      .toBeGreaterThan(0);
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  await checkLink();
+  await signIn(page, {
+    name: "Owner",
+    email: crypto.randomUUID() + "@example.com",
+  });
+  await expect(page.getByText("My boards")).toBeVisible();
+  await checkLink();
+  await page.getByRole("button", { name: "New board" }).click();
+  await page.getByText("Use example").click();
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  await checkLink();
+  await expect(page.getByTitle("Toggle interview panel")).toBeInViewport({
+    ratio: 1,
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await checkLink();
 });

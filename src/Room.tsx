@@ -41,6 +41,7 @@ import {
   type Person,
   type Snapshot,
 } from "./shared";
+import { ProjectLink } from "./ProjectLink";
 import "./room.css";
 Object.assign(window, { EXCALIDRAW_ASSET_PATH: "/" });
 function Modal({
@@ -456,6 +457,7 @@ export default function Room() {
           {status}
         </span>
         <div className="grow" />
+        <ProjectLink />
         {brief && (
           <Timer brief={brief} host={host} toggle={() => action("timer")} />
         )}

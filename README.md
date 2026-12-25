@@ -4,6 +4,10 @@
 
 A collaborative interview whiteboard with an optional brief, checklist, timer, architecture shapes, live cursors, snapshots and PNG/SVG export. Sign in with Google. No email delivery service or sender DNS setup is required. Board owners can invite editors and viewers and change or revoke access.
 
+## License
+
+ShareDraw is available under the [MIT License](LICENSE). The [GitHub icon](https://github.com/simple-icons/simple-icons/blob/develop/icons/github.svg) comes from Simple Icons.
+
 ## Versions
 
 Add a bullet under **Unreleased** in the [changelog](CHANGELOG.md) for each change.
