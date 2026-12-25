@@ -52,6 +52,15 @@ The suite runs unit tests, a bundled Worker integration test and browser intervi
 
 See [deployment, provider setup and operating limits](PLAN.md) before hosting an interview.
 
+### Bundle analysis
+
+Run `npm run analyze` to build the client and rank large JavaScript files by
+minified bytes. The report groups static imports by initial load and additional
+board code. Other chunks may load dynamically. The top packages are estimates
+from module output before final minification. The gzip column measures each
+complete file. See `test-results/bundle.json` for every chunk, import edge and
+package breakdown. The Performance artifact includes both revisions.
+
 ### Performance measurements
 
 Run `npm run --silent bench > results.json` with Node 24 after `npm ci`.

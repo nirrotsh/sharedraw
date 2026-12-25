@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Report bundle sizes and contributors by loading stage.
 - Show the current version and link to GitHub in the top bar.
 - License ShareDraw under the MIT License.
 
