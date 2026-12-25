@@ -4,6 +4,7 @@
 
 - Show the current version and link to GitHub in the top bar.
 - License ShareDraw under the MIT License.
+- Compare cold browser startup and JavaScript loaded before each screen is ready.
 
 ## 0.1.1 - 2026-12-25
 
