@@ -1,3 +1,4 @@
+import { callback, signIn } from "./sign-in";
 import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 async function login(
@@ -15,33 +16,6 @@ async function login(
     await page.getByRole("button", { name: "New board" }).click();
   }
   return identity;
-}
-function callback(url: string, identity: { name: string; email: string }) {
-  const auth = new URL(url);
-  expect(auth.hostname).toBe("accounts.google.com");
-  const target = new URL(auth.searchParams.get("redirect_uri")!);
-  target.searchParams.set("state", auth.searchParams.get("state")!);
-  target.searchParams.set(
-    "code",
-    JSON.stringify({
-      ...identity,
-      sub: identity.email,
-      nonce: auth.searchParams.get("nonce"),
-    }),
-  );
-  return target.href;
-}
-async function signIn(page: Page, identity: { name: string; email: string }) {
-  await page.route(
-    "https://accounts.google.com/**",
-    (route) =>
-      route.fulfill({
-        status: 302,
-        headers: { Location: callback(route.request().url(), identity) },
-      }),
-    { times: 1 },
-  );
-  await page.getByRole("button", { name: "Continue with Google" }).click();
 }
 async function invite(page: Page, role: string) {
   await page.getByRole("button", { name: "Share" }).click();

@@ -3,6 +3,43 @@ on: pull_request
 permissions:
   contents: read
 jobs:
+  startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - name: Measure cold browser startup on both revisions
+        run: |
+          cp head/tests/{startup.config.ts,startup.bench.ts,sign-in.ts} base/tests/
+          for revision in base head; do
+            (
+              cd "$revision"
+              npm ci
+              npx playwright install --with-deps chromium
+              npx playwright test --config tests/startup.config.ts
+              cp test-results/startup.json "../$revision-startup.json"
+            )
+          done
+      - name: Compare startup samples
+        run: node head/scripts/startup-report.mjs >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: startup
+          path: "*-startup.json"
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -24,22 +61,27 @@ jobs:
           cache-dependency-path: "*/package-lock.json"
       - name: Measure both revisions with the same harness
         run: |
-          cp head/scripts/bench.mjs base/scripts/
+          cp head/scripts/{bench,analyze}.mjs base/scripts/
           for revision in base head; do
             (
               cd "$revision"
               npm ci
-              npx vite build --manifest
+              node scripts/analyze.mjs > "../$revision-bundle.md"
+              cp test-results/bundle.json "../$revision-bundle.json"
               npx wrangler deploy --dry-run --outdir .wrangler/bundle
               node ../head/scripts/bundle-size.mjs > "../$revision-size.json"
               node scripts/bench.mjs > "../$revision-time.json"
             )
           done
       - name: Publish comparison
-        run: node head/scripts/performance-report.mjs >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          node head/scripts/performance-report.mjs >> "$GITHUB_STEP_SUMMARY"
+          cat head-bundle.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: performance
           path: |
             *-time.json
             *-size.json
+            *-bundle.json
+            *-bundle.md

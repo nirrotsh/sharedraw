@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "bench:startup": "playwright test --config tests/startup.config.ts",
     "bench": "node scripts/bench.mjs",
     "setup": "node scripts/setup.mjs && wrangler d1 migrations apply DB --local --persist-to .wrangler/local",
     "dev": "npm run setup && npm run build && wrangler dev --local --ip 127.0.0.1 --persist-to .wrangler/local",
@@ -16,7 +17,8 @@
     "test:worker": "node scripts/setup.mjs && wrangler deploy --dry-run --outdir .wrangler/bundle && node --test tests/worker.test.mjs",
     "lint": "eslint src worker",
     "format:check": "prettier --check src worker scripts tests playwright.config.ts eslint.config.js .github/workflows",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "analyze": "node scripts/analyze.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

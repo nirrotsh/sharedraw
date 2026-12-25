@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+- Report bundle sizes and contributors by loading stage.
 - Show the current version and link to GitHub in the top bar.
 - Archive main performance results and compare PRs with historical baselines.
 - License ShareDraw under the MIT License.
+- Compare cold browser startup and JavaScript loaded before each screen is ready.
 
 ## 0.1.1 - 2026-12-25
 
