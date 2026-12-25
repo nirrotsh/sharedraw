@@ -1,0 +1,16 @@
+# Changelog
+
+## Unreleased
+
+## 0.1.1 - 2026-12-25
+
+- Run lint, formatting, build and browser checks on pull requests ([#8](https://github.com/nirrotsh/sharedraw/pull/8)).
+- Test guest cookie protections and API cache policy ([#9](https://github.com/nirrotsh/sharedraw/pull/9)).
+- Measure drawing synchronization, validation and scene updates ([#10](https://github.com/nirrotsh/sharedraw/pull/10)).
+- Report timing and compressed bundle changes on pull requests ([#11](https://github.com/nirrotsh/sharedraw/pull/11)).
+- Add semantic version preparation and changelog checks.
+
+## 0.1.0 - 2026-12-24
+
+- Record the existing ShareDraw baseline with Google sign-in, personal boards and named guest invitations.
+- Collaborate on drawings with live cursors, an interview checklist, timer, snapshots and image export.

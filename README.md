@@ -4,6 +4,16 @@
 
 A collaborative interview whiteboard with an optional brief, checklist, timer, architecture shapes, live cursors, snapshots and PNG/SVG export. Sign in with Google. No email delivery service or sender DNS setup is required. Board owners can invite editors and viewers and change or revoke access.
 
+## Versions
+
+Add a bullet under **Unreleased** in the [changelog](CHANGELOG.md) for each change.
+To prepare a version, run `npm run release -- patch` for fixes and maintenance,
+`npm run release -- minor` for compatible features, or `npm run release -- major`
+for breaking changes. The command updates both package files, dates the notes
+in UTC and opens a fresh Unreleased section. Review and commit all three files
+together. It creates no commit, tag or deployment. `npm run check` verifies
+the version history and package metadata.
+
 ## Run locally
 
 Use Node 24 and npm. From this directory run
