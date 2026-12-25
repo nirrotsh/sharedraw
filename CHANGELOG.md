@@ -2,9 +2,8 @@
 
 ## Unreleased
 
-- Archive main performance results and compare PRs with historical baselines.
-
 - Show the current version and link to GitHub in the top bar.
+- Archive main performance results and compare PRs with historical baselines.
 - License ShareDraw under the MIT License.
 
 ## 0.1.1 - 2026-12-25
