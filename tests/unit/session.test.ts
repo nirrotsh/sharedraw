@@ -2,7 +2,11 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { roomSession } from "../../src/roomSession.ts";
 
-function setup(t: TestContext, renew = async (_peer: string) => {}) {
+function setup(
+  t: TestContext,
+  renew = async (_peer: string) => {},
+  offline = () => {},
+) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const sent: string[] = [],
     states: string[] = [];
@@ -47,7 +51,7 @@ function setup(t: TestContext, renew = async (_peer: string) => {}) {
       failed() {
         states.push("failed");
       },
-      offline() {},
+      offline,
       reconnecting() {
         states.push("retry");
       },
@@ -62,7 +66,13 @@ function setup(t: TestContext, renew = async (_peer: string) => {}) {
     );
   }
   const init = (role = "editor") =>
-    message({ type: "init", peer: { role, id: "me" } });
+    message({
+      type: "init",
+      board: {},
+      brief: {},
+      elements: [],
+      peer: { role, id: "me" },
+    });
   const close = (code: number) =>
     latest().onclose?.call(
       latest() as unknown as WebSocket,
@@ -106,7 +116,7 @@ test("acknowledgement clears the write deadline and a later stalled edit retries
   q.tick(12000);
   assert.deepEqual(q.states, ["retry"]);
 });
-test("fresh handshakes alone cannot exhaustively retry an unsaved edit", (t) => {
+test("fresh handshakes alone cannot indefinitely retry an unsaved edit", (t) => {
   const q = setup(t);
   q.sync.saving = true;
   for (let i = 0; i < 5; i++) {
@@ -145,4 +155,67 @@ test("a denied renewal terminates only the session that requested it", async (t)
   reject({ status: 403 });
   await Promise.resolve();
   assert.equal(q.states.at(-1), "failed");
+});
+
+test("rejects missing identity, unknown roles and duplicate handshakes", (t) => {
+  const q = setup(t);
+  q.message({ type: "init" });
+  assert.equal(q.session.active, false);
+  q.tick(500);
+  q.init("unknown");
+  assert.equal(q.session.canEdit, false);
+  q.tick(1000);
+  q.init();
+  assert.equal(q.session.canEdit, true);
+  q.init();
+  assert.equal(q.session.active, false);
+  assert.deepEqual(q.states, ["retry", "retry", "retry"]);
+});
+test("stale close handlers cannot disconnect the replacement or restart after disposal", (t) => {
+  const q = setup(t);
+  q.init();
+  const old = q.sockets[0];
+  const late = () =>
+    handler.call(old as unknown as WebSocket, { code: 4003 } as CloseEvent);
+  const handler = old.onclose!;
+  q.close(4013);
+  q.tick(1499);
+  assert.equal(q.sockets.length, 1);
+  q.tick(1);
+  q.init();
+  late();
+  assert.ok(q.session.active);
+  q.session.dispose();
+  late();
+  q.tick(30000);
+  assert.deepEqual(q.states, ["retry"]);
+});
+test("transport exceptions retry instead of pausing a pending edit", (t) => {
+  const q = setup(t);
+  q.init();
+  q.sync.saving = true;
+  q.sockets[0].send = () => {
+    throw Error("closed");
+  };
+  q.session.flush();
+  assert.deepEqual(q.states, ["retry"]);
+  q.tick(500);
+  assert.equal(q.sockets.length, 2);
+});
+test("a board limit pauses without reconnecting", (t) => {
+  const q = setup(t);
+  q.init();
+  q.close(4008);
+  q.tick(300000);
+  assert.deepEqual(q.states, ["paused"]);
+  assert.equal(q.sockets.length, 1);
+});
+
+test("disposal inside an offline callback prevents retry scheduling", (t) => {
+  const q = setup(t, undefined, () => q.session.dispose());
+  q.init();
+  q.close(4001);
+  q.tick(300000);
+  assert.deepEqual(q.states, []);
+  assert.equal(q.sockets.length, 1);
 });
