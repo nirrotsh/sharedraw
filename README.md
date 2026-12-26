@@ -27,7 +27,7 @@ with an explanation of the new baseline. Missing measurements show a dash.
 | --- | ---: | ---: |
 | Gzipped JS | 5% | 10% |
 | CPU timings | 10% | 20% |
-| Browser startup | 15% | 25% |
+| Browser startup and sync latency | 15% | 25% |
 
 An overrun against any reference triggers the policy. Timing failures require a historical median over budget and three paired
 runs that also exceed the limit against the pinned code on the same runner. Bundle sizes
@@ -110,6 +110,20 @@ Size increases above 3% and time increases above 10% trigger a warning.
 Above 5% and 15% respectively, the report marks a budget overrun. These
 thresholds are advisory during calibration. Missing or invalid measurements
 fail the workflow. Confirm timing changes over repeated runs before acting.
+
+### Live drawing latency
+
+Run `npm run bench:sync` with Chromium installed and port 8787 available.
+Two Chromium processes open the same board with the same test account. The
+sender inserts a Database shape. The receiver samples a canvas pixel each
+animation frame until the fill appears. Undo clears the slot between samples.
+The benchmark varies the delay before each edit to sample the outgoing flush
+interval. It discards four warmups and reports median and p95 for 20 edits.
+
+Times include synchronization and canvas drawing over loopback. They exclude
+physical display scanout and internet latency. Raw milliseconds are saved in
+`test-results/sync.json` and the startup CI artifact. The history dashboard
+starts recording this metric with the first measured merge.
 
 ### Browser startup
 

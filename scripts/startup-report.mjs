@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { syncLatency } from "./history/metrics.mjs";
 import assert from "node:assert/strict";
 
 function read(path) {
@@ -51,4 +52,28 @@ for (const screen of ["login", "dashboard", "board"]) {
 }
 console.log(
   "\n20 fresh Chromium contexts per screen on a local Worker. Positive changes mean slower or larger.",
+);
+const latency = (revision) =>
+  syncLatency(JSON.parse(readFileSync(revision + "-sync.json", "utf8")));
+const previous = latency("base"),
+  current = latency("head");
+console.log("\n## Click to remote canvas (ms)\n");
+console.log("| Metric | Base | Head | Change |");
+console.log("|---|---:|---:|---:|");
+for (const key of ["median", "p95"]) {
+  const delta = 100 * (current[key] / previous[key] - 1);
+  console.log(
+    "|",
+    key,
+    "|",
+    previous[key].toFixed(1),
+    "|",
+    current[key].toFixed(1),
+    "|",
+    delta.toFixed(1) + "%",
+    "|",
+  );
+}
+console.log(
+  "\n20 inserts after four warmups in two Chromium processes on loopback.",
 );

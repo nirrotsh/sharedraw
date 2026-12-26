@@ -24,13 +24,14 @@ jobs:
           cache-dependency-path: "*/package-lock.json"
       - name: Measure cold browser startup on both revisions
         run: |
-          cp head/tests/{startup.config.ts,startup.bench.ts,sign-in.ts} base/tests/
+          cp head/tests/{startup.config.ts,startup.bench.ts,sync.bench.ts,sync-client.ts,sign-in.ts} base/tests/
           for revision in base head; do
             (
               cd "$revision"
               npm ci
               npx playwright install --with-deps chromium
               npx playwright test --config tests/startup.config.ts
+              cp test-results/sync.json "../$revision-sync.json"
               cp test-results/startup.json "../$revision-startup.json"
             )
           done
@@ -39,7 +40,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: startup
-          path: "*-startup.json"
+          path: |
+            *-startup.json
+            *-sync.json
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 15
