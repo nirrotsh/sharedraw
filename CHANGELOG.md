@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Track room SQLite reads and writes and fill gaps in early main and drawing latency history.
+
 - Render isolated edits immediately and batch bursts of drawing and cursor updates.
 - Check recovery from paused rendering and track click-to-remote-canvas latency across two browsers.
 - Report bundle sizes and contributors by loading stage.

@@ -6,7 +6,13 @@ import {
   copyFileSync,
   appendFileSync,
 } from "node:fs";
-import { compare, metrics, read, references } from "./metrics.mjs";
+import {
+  sqliteMetrics,
+  compare,
+  metrics,
+  read,
+  references,
+} from "./metrics.mjs";
 
 const history = read("archive/docs/history.json");
 const pin = readFileSync("scripts/history/baseline.txt", "utf8").trim();
@@ -88,7 +94,11 @@ writeFileSync(
       process.version,
       read("node_modules/@playwright/test/package.json").version,
     ].join(" · "),
-    values: Object.fromEntries(rows.map((r) => [r.name, r.value])),
+    values: {
+      ...Object.fromEntries(rows.map((r) => [r.name, r.value])),
+      // Exact statement budgets are enforced by the Worker test, including zero.
+      ...sqliteMetrics(read(dir + "sqlite.json")),
+    },
   }),
 );
 if (

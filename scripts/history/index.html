@@ -159,9 +159,10 @@
     </table>
   </section>
   <p>
-    Main starts with two verified snapshots reconstructed from matching PR
-    builds. Historical PR runs include reruns. Missing commit metadata is shown
-    as unknown. CPU and startup timings depend on runner conditions.
+    Some early main snapshots were reconstructed from matching PR builds. Sync
+    samples for #17 and #22 were measured later on those commits. Historical PR
+    runs include reruns. Missing commit metadata is shown as unknown. CPU and
+    startup timings depend on runner conditions.
   </p>
   <script type="module">
     const repo = "https://github.com/nirrotsh/sharedraw/",
@@ -179,7 +180,11 @@
     $("metric").value = "gzip / Additional room JS";
     function draw() {
       const key = $("metric").value,
-        unit = key.startsWith("gzip") ? " kB" : " ms";
+        unit = key.startsWith("gzip")
+          ? " kB"
+          : key.startsWith("sqlite /")
+            ? " statements"
+            : " ms";
       const fmt = (n) =>
         (unit === " kB" ? n / 1000 : n).toLocaleString("en", {
           maximumSignificantDigits: 5,
@@ -202,13 +207,14 @@
         return;
       }
       const vals = data.map((r) => r.values[key]),
-        max = Math.max(...vals) * 1.15;
+        max = Math.max(...vals) * 1.15 || 1;
       $("latest").textContent = fmt(vals.at(-1));
       $("change").textContent =
         data.length +
         " samples · " +
-        (100 * (vals.at(-1) / vals[0] - 1)).toFixed(1) +
-        "% from first";
+        (vals[0] === 0
+          ? "Started at zero"
+          : (100 * (vals.at(-1) / vals[0] - 1)).toFixed(1) + "% from first");
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.setAttribute("viewBox", "0 0 900 256");
       $("plot").append(svg);
@@ -240,12 +246,16 @@
       });
       data.forEach((r, i) => {
         const [x, y] = points[i];
+        const backfilled = key.startsWith("sync /") && r.syncRun;
+        const run = backfilled || r.run;
         const info =
           utc(r).slice(0, 19).replace("T", " ") +
           " · " +
           fmt(vals[i]) +
           " · " +
-          r.environment;
+          (backfilled
+            ? "Latency backfill · " + r.syncEnvironment
+            : r.environment);
         const dot = add("circle", {
           cx: x,
           cy: y,
@@ -288,7 +298,7 @@
         cell(fmt(vals[i]));
         cell(r.sha?.slice(0, 7), r.sha && "commit/" + r.sha);
         cell(r.pr && "#" + r.pr, r.pr && "pull/" + r.pr);
-        cell(r.run, "actions/runs/" + r.run);
+        cell(run, "actions/runs/" + run);
         $("detail").textContent = info;
       });
     }

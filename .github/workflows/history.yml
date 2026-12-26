@@ -8,11 +8,12 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/checkout@v4
         with:
@@ -27,7 +28,6 @@ jobs:
       - run: node --test scripts/history/history.test.mjs
       - run: npm ci
       - run: npx vite build --manifest
-      - run: npx wrangler deploy --dry-run --outdir .wrangler/bundle
       - if: hashFiles('tests/startup.bench.ts') != ''
         run: npx playwright install --with-deps chromium
       - id: baseline
@@ -42,6 +42,10 @@ jobs:
           cp scripts/bench.mjs control/scripts/
           cp tests/{startup.config.ts,startup.bench.ts,sync.bench.ts,sync-client.ts,sign-in.ts} control/tests/
           npm ci --prefix control
+      - run: node scripts/history/backfill.mjs
+      - run: npm run test:worker
+        env:
+          SQLITE_REPORT: measurements/sqlite.json
       - run: node scripts/history/measure.mjs
       - uses: actions/upload-artifact@v4
         if: always()
