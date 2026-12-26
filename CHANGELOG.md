@@ -12,6 +12,7 @@
 - Cache drawing order and isolate mutable fields when copying elements.
 - License ShareDraw under the MIT License.
 - Compare cold browser startup and JavaScript loaded before each screen is ready.
+- Reuse room metadata across WebSocket frames while checking access on every message.
 
 ## 0.1.1 - 2026-12-25
 
