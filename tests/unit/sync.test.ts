@@ -80,6 +80,7 @@ test("cached ordering follows moves, inserts, equal indices and reconnects", () 
   q.receive([{ ...item("a", 2), index: "a1" }]);
   assert.deepEqual(ids(), ["b", "a"]);
   q.local({ ...item("b", 2), index: "a2" });
+  assert.deepEqual(ids(), ["a", "b"]);
   q.local(item("c"));
   assert.deepEqual(ids(), ["c", "a", "b"]);
   q.initialize([item("x")], false);
