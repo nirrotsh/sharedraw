@@ -7,6 +7,7 @@ import {
   retryBoardChanges,
   recordVisit,
 } from "./boards";
+import { boardInput, memberInput } from "./validation";
 import { hash, displayName } from "./access";
 import { authentication, googleEnabled, handleAuth } from "./auth";
 import { failure, readBody } from "./http";
@@ -119,8 +120,12 @@ async function route(
       until: session.session.expiresAt.getTime(),
     };
     if (post && path === "/api/claim") return claimBoards(env, body.key, actor);
-    if (path === "/api/boards")
-      return post ? createBoard(env, actor, body) : listBoards(env, user.id);
+    if (path === "/api/boards") {
+      if (!post) return listBoards(env, user.id);
+      const input = boardInput.safeParse(body);
+      if (!input.success) return failure("Invalid board details.");
+      return createBoard(env, actor, input.data);
+    }
   }
   const match = path.match(/^\/api\/boards\/([a-f0-9-]{36})\/([a-z]+)$/);
   if (!match || !boardIdPattern.test(match[1]))
@@ -133,6 +138,8 @@ async function route(
     request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
   )
     return failure("Missing upgrade", 426);
+  if (action === "member" && !memberInput.safeParse(body).success)
+    return failure("Invalid membership request.");
   const board = await env.DB.prepare(
     "SELECT owner FROM boards JOIN user ON user.id=boards.owner WHERE boards.id=? AND lifecycle='active' AND expires>? AND user.emailVerified=1",
   )
@@ -205,6 +212,7 @@ async function route(
   }
   if (action === "delete") {
     if (!owner) return failure("Owner access required.", 403);
+    if (Object.keys(body).length) return failure("Delete takes no arguments.");
     return removeBoard(env, id, user.id);
   }
   const result = await forward(

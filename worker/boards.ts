@@ -7,6 +7,7 @@ import type {
 import { day } from "../src/shared";
 import { legacyHost, displayName } from "./access";
 import { failure } from "./http";
+import type { BoardInput } from "./validation";
 import type { Env } from "./index";
 
 const batchSize = 20;
@@ -39,15 +40,8 @@ export async function recordVisit(env: Env, id: string, userId: string) {
   }
 }
 
-export async function createBoard(
-  env: Env,
-  actor: Owner,
-  body: Record<string, unknown>,
-) {
-  const title = String(body.title ?? "")
-    .trim()
-    .slice(0, 90);
-  if (!title) return failure("Give the board a name.");
+export async function createBoard(env: Env, actor: Owner, body: BoardInput) {
+  const { title } = body;
   const id = crypto.randomUUID(),
     created = Date.now(),
     expires =
@@ -64,8 +58,8 @@ export async function createBoard(
     await env.ROOMS.getByName(id).initialize(
       { id, title, created, expires },
       actor,
-      String(body.prompt ?? "").slice(0, 2000),
-      String(body.tasks ?? "")
+      body.prompt ?? "",
+      (body.tasks ?? "")
         .split("\n")
         .map((t) => t.trim())
         .filter(Boolean)
