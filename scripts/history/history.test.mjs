@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compare, references } from "./metrics.mjs";
+import { compare, references, syncLatency } from "./metrics.mjs";
 test("rolling history excludes PRs and keeps release and fixed anchors", () => {
   const rows = Array.from({ length: 12 }, (_, i) => ({
     kind: "main",
@@ -27,6 +27,7 @@ test("small PR changes accumulate against the fixed baseline", () => {
 test("time budgets require confirmation and reject transient spikes", () => {
   for (const [key, limit] of [
     ["startup / board", 25],
+    ["sync / click", 25],
     ["cpu / sort", 20],
   ]) {
     const refs = { fixed: { [key]: 100 } };
@@ -46,4 +47,22 @@ test("time budgets require confirmation and reject transient spikes", () => {
     assert.ok(!check(100 + limit, 100 + limit, 100 + limit).fail);
     assert.ok(check(100 + limit).warn);
   }
+});
+
+test("CPU-only retries keep the original sync measurement", () => {
+  const [row] = compare(
+    [{ "sync / click": 42 }, {}, {}],
+    { fixed: { "sync / click": 40 } },
+    [{}, {}, {}],
+  );
+  assert.equal(row.value, 42);
+  assert.equal(row.paired, null);
+});
+
+test("sync latency uses 20 valid samples and nearest-rank p95", () => {
+  const samples = Array.from({ length: 20 }, (_, i) => 20 - i);
+  assert.deepEqual(syncLatency(samples), { median: 10.5, p95: 19 });
+  assert.throws(() => syncLatency(samples.slice(1)));
+  samples[0] = 0;
+  assert.throws(() => syncLatency(samples));
 });

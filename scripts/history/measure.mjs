@@ -28,6 +28,7 @@ function sample(i, control = false, startup = true) {
       ["playwright", "test", "--config", "tests/startup.config.ts"],
       { cwd, stdio: "inherit" },
     );
+    copyFileSync(cwd + "/test-results/sync.json", prefix + "sync.json");
     copyFileSync(cwd + "/test-results/startup.json", prefix + "startup.json");
   }
   return metrics(prefix, control);
@@ -38,7 +39,7 @@ const controls = [];
 const initial = compare(samples, refs);
 if (initial.some((r) => r.confirm)) {
   const startup = initial.some(
-    (r) => r.confirm && r.name.startsWith("startup"),
+    (r) => r.confirm && /^(startup|sync) /.test(r.name),
   );
   for (let i = 0; i < 3; i++) {
     if (i > 0) {
