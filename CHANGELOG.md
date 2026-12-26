@@ -5,6 +5,7 @@
 - Render isolated edits immediately and batch bursts of drawing and cursor updates.
 - Check recovery from paused rendering and track click-to-remote-canvas latency across two browsers.
 - Report bundle sizes and contributors by loading stage.
+- Measure room SQLite statements for cursor bursts, drawing edits and duplicate patches.
 - Show the current version and link to GitHub in the top bar.
 - Send pending drawing edits every 32 ms instead of 80 ms for faster collaboration.
 - Archive main performance results and compare PRs with historical baselines.
