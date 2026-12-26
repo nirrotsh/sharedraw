@@ -1,3 +1,4 @@
+import type { RoomResults } from "../src/contracts";
 import { hash, inviteCode, normalizeCode, displayName } from "./access";
 import {
   closeLease,
@@ -294,7 +295,10 @@ export class Room extends DurableObject<Env> {
     const { grants, brief } = s;
     const me = grants.find((g) => g.user === actor.id && active(g, now));
     if (me?.guestHours) actor.until = me.expires!;
-    if (action === "member") return Response.json({ member: !!me });
+    if (action === "member")
+      return Response.json({
+        member: !!me,
+      } satisfies RoomResults<never>["member"]);
     if (!me) return failure("You no longer have access.", 403);
     if (action === "live") return this.openRoom(s, actor, me, now);
     if (action === "renew") {
@@ -313,7 +317,7 @@ export class Room extends DurableObject<Env> {
         ...attachment(socket),
         until: Math.min(now + 5 * 60000, actor.until),
       });
-      return Response.json({ ok: true });
+      return Response.json({ ok: true } satisfies RoomResults<never>["renew"]);
     }
     if (action === "check" && me.role !== "viewer") {
       const { index, done } = body;
@@ -361,7 +365,9 @@ export class Room extends DurableObject<Env> {
   private publishBrief(s: State) {
     this.modified(s);
     this.broadcast({ type: "brief", brief: s.brief });
-    return Response.json({ ok: true });
+    return Response.json({ ok: true } satisfies RoomResults<never>["check"] &
+      RoomResults<never>["timer"] &
+      RoomResults<never>["end"]);
   }
   private async openRoom(s: State, actor: Actor, grant: Grant, now: number) {
     if (!hasConnectionSlot(this.ctx.getWebSockets(), actor.id, now))
@@ -411,9 +417,11 @@ export class Room extends DurableObject<Env> {
     return Response.json({
       people,
       shots: this.sql
-        .exec("SELECT id,time FROM shots ORDER BY time DESC")
+        .exec<{ id: string; time: number }>(
+          "SELECT id,time FROM shots ORDER BY time DESC",
+        )
         .toArray(),
-    });
+    } satisfies RoomResults<never>["people"]);
   }
   private async manageAccess(
     s: State,
@@ -452,7 +460,7 @@ export class Room extends DurableObject<Env> {
         code: secret.match(/.{4}/g)!.join("-"),
         id,
         name,
-      });
+      } satisfies RoomResults<never>["invite"]);
     } else if (action === "access" && target && target !== me) {
       if (role === "remove") s.grants = grants.filter((g) => g !== target);
       else if (role === "editor" || role === "viewer") target.role = role;
@@ -462,7 +470,7 @@ export class Room extends DurableObject<Env> {
       }
       if (target.user && !target.guestHours) await this.updateDirectory(s);
       else this.save(s);
-      return Response.json({ ok: true });
+      return Response.json({ ok: true } satisfies RoomResults<never>["access"]);
     }
     return failure("Unknown recipient.");
   }
@@ -480,9 +488,11 @@ export class Room extends DurableObject<Env> {
         "INSERT INTO shots VALUES(?,?,?)",
         crypto.randomUUID(),
         Date.now(),
-        JSON.stringify(elements),
+        JSON.stringify(elements satisfies RoomResults<Shape>["download"]),
       );
-      return Response.json({ ok: true });
+      return Response.json({
+        ok: true,
+      } satisfies RoomResults<never>["snapshot"]);
     } else {
       const row = this.sql
         .exec<{ value: string }>(

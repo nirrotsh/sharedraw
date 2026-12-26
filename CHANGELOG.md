@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Share typed board, account and room API contracts between the client and Worker.
+
 - Track room SQLite reads and writes and fill gaps in early main and drawing latency history.
 
 - Render isolated edits immediately and batch bursts of drawing and cursor updates.

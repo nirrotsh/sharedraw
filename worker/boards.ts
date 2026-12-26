@@ -1,3 +1,9 @@
+import type {
+  BoardEntry,
+  Created,
+  ClaimResult,
+  RoomResults,
+} from "../src/contracts";
 import { day } from "../src/shared";
 import { legacyHost, displayName } from "./access";
 import { failure } from "./http";
@@ -17,7 +23,7 @@ export async function listBoards(env: Env, userId: string) {
         ORDER BY COALESCE(m.last_opened_at,b.updated_at) DESC`,
   )
     .bind(Number.MAX_SAFE_INTEGER, userId, userId, Date.now(), userId, userId)
-    .all();
+    .all<BoardEntry>();
   return Response.json(results);
 }
 
@@ -85,7 +91,7 @@ export async function createBoard(
       503,
     );
   }
-  return Response.json({ id });
+  return Response.json({ id } satisfies Created);
 }
 // Only active boards are discoverable. A durable state transition precedes
 // each cross-store operation so the scheduled handler can finish interrupted work.
@@ -174,7 +180,7 @@ export async function removeBoard(env: Env, id: string, owner: string) {
   const done = await markDeleting(env, id, owner, "active");
   if (done === null) return failure("Board unavailable.", 404);
   return Response.json(
-    { ok: true, pending: !done },
+    { ok: true, pending: !done } satisfies RoomResults<never>["delete"],
     { status: done ? 200 : 202 },
   );
 }
@@ -205,7 +211,10 @@ export async function claimBoards(env: Env, key: unknown, actor: Owner) {
     progress[outcome]++;
   }
   return Response.json(
-    { count: progress.claimed + progress.pending, ...progress },
+    {
+      count: progress.claimed + progress.pending,
+      ...progress,
+    } satisfies ClaimResult,
     { status: progress.pending ? 202 : 200 },
   );
 }

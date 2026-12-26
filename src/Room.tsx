@@ -34,6 +34,7 @@ import {
   FileText,
 } from "lucide-react";
 import { boardApi, boardId, guestId } from "./api";
+import type { RoomRequests, RoomResults } from "./contracts";
 import { useRoom } from "./useRoom";
 import {
   participantLabel,
@@ -72,11 +73,7 @@ function Modal({
 function Share({ close }: { close: () => void }) {
   const [people, setPeople] = useState<Person[]>([]),
     [guest, setGuest] = useState(true),
-    [invite, setInvite] = useState<{
-      code: string;
-      name: string;
-      id: string;
-    }>(),
+    [invite, setInvite] = useState<RoomResults<never>["invite"]>(),
     [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false),
     [error, setError] = useState("");
@@ -93,10 +90,17 @@ function Share({ close }: { close: () => void }) {
     setInvite(undefined);
     setBusy(true);
     try {
-      const result = await boardApi("invite", {
-        ...Object.fromEntries(new FormData(e.currentTarget)),
-        guest,
-      });
+      const fields = new FormData(e.currentTarget);
+      const role = fields.get("role") === "editor" ? "editor" : "viewer";
+      const hours = Number(fields.get("hours"));
+      if (guest && (!Number.isInteger(hours) || hours < 1 || hours > 24))
+        throw new Error("Choose between 1 and 24 hours.");
+      const result = await boardApi(
+        "invite",
+        guest
+          ? { role, guest: true, name: String(fields.get("name") ?? ""), hours }
+          : { role, guest: false },
+      );
       setInvite(result);
       load();
     } catch (e) {
@@ -110,6 +114,7 @@ function Share({ close }: { close: () => void }) {
     location.pathname +
     (guest && invite ? "?guest=" + invite.id : "");
   async function access(id: string, role: string) {
+    if (role !== "viewer" && role !== "editor" && role !== "remove") return;
     try {
       await boardApi("access", { id, role });
       setInvite(undefined);
@@ -337,9 +342,13 @@ export default function Room() {
         .then((d) => setShots(d.shots))
         .catch((e) => setWarning(e.message));
   }, [host, setWarning]);
-  async function action(name: "timer" | "check" | "snapshot", data = {}) {
+  async function action(
+    ...args: ["timer"] | ["snapshot"] | ["check", RoomRequests["check"]]
+  ) {
+    const [name, data] = args;
     try {
-      await boardApi(name, data);
+      if (name === "check") await boardApi(name, data);
+      else await boardApi(name, {});
       if (name === "snapshot") setShots((await boardApi("people")).shots);
     } catch (e) {
       setWarning((e as Error).message);

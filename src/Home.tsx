@@ -214,7 +214,7 @@ function Claim() {
       setError("");
       setBusy(true);
       const result = await api("claim", {
-        key: new FormData(e.currentTarget).get("key"),
+        key: String(new FormData(e.currentTarget).get("key") ?? ""),
       });
       if (result.pending || result.unavailable) return setProgress(result);
       location.reload();

@@ -1,3 +1,4 @@
+import type { Account, RoomResults } from "../src/contracts";
 import {
   listBoards,
   createBoard,
@@ -109,7 +110,7 @@ async function route(
     return Response.json({
       google: googleEnabled(env),
       user: user ? { name } : null,
-    });
+    } satisfies Account);
   if (!guest && (!user || !session)) return failure("Sign in first.", 401);
   if (user && session) {
     const actor = {
@@ -163,7 +164,9 @@ async function route(
             identity,
             Number.MAX_SAFE_INTEGER,
           )
-        : Response.json({ member: false });
+        : Response.json({
+            member: false,
+          } satisfies RoomResults<never>["member"]);
       const response = new Response(result.body, result);
       // Refresh the cookie for later invitations. Each room enforces its own fixed deadline.
       response.headers.set(
@@ -185,7 +188,7 @@ async function route(
       );
       return result.error
         ? failure(result.error, 403)
-        : Response.json({ ok: true });
+        : Response.json({ ok: true } satisfies RoomResults<never>["join"]);
     }
     if (!["live", "renew", "check"].includes(action))
       return failure("Owner access required.", 403);
@@ -198,7 +201,7 @@ async function route(
     const result = await room.redeem(body.code, name, user.id, board.owner);
     return result.error
       ? failure(result.error, 403)
-      : Response.json({ ok: true });
+      : Response.json({ ok: true } satisfies RoomResults<never>["join"]);
   }
   if (action === "delete") {
     if (!owner) return failure("Owner access required.", 403);
@@ -213,7 +216,7 @@ async function route(
     session.session.expiresAt.getTime(),
   );
   if (action === "member" && !owner && result.ok && !body.lookupOnly) {
-    const membership = await result.json<{ member: boolean }>();
+    const membership = await result.json<RoomResults<never>["member"]>();
     if (membership.member) ctx.waitUntil(recordVisit(env, id, user.id));
     return Response.json(membership);
   }
