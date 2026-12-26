@@ -40,7 +40,7 @@ jobs:
       - name: Prepare the same benchmark harness on the pinned revision
         run: |
           cp scripts/bench.mjs control/scripts/
-          cp tests/{startup.config.ts,startup.bench.ts,sign-in.ts} control/tests/
+          cp tests/{startup.config.ts,startup.bench.ts,sync.bench.ts,sync-client.ts,sign-in.ts} control/tests/
           npm ci --prefix control
       - run: node scripts/history/measure.mjs
       - uses: actions/upload-artifact@v4
