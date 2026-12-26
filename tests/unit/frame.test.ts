@@ -31,3 +31,21 @@ test("render one combined update per burst and skip scene work for pointers", ()
     [false, true],
   ]);
 });
+
+test("one scene change renders on the next frame without any further updates", () => {
+  const pending: FrameRequestCallback[] = [];
+  const draws: boolean[][] = [];
+  const frame = roomFrame((...changes) => draws.push(changes), {
+    requestAnimationFrame(callback) {
+      pending.push(callback);
+      return 1;
+    },
+    cancelAnimationFrame() {},
+  });
+  frame.schedule("scene");
+  assert.equal(pending.length, 1);
+  assert.deepEqual(draws, []);
+  pending.shift()!(16);
+  assert.deepEqual(draws, [[true, false]]);
+  assert.equal(pending.length, 0);
+});
