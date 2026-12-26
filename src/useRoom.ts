@@ -126,7 +126,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
         disconnect(denied ? 4003 : 4001);
       });
     }, 240000);
-    const interval = window.setInterval(flush, 80);
+    const interval = window.setInterval(flush, 32);
     const unsubscribe = editor.onChange((elements) => {
       if (!editable || !active) return;
       for (const e of elements as Shape[]) {
