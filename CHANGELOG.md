@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Report bundle sizes and contributors by loading stage.
+- Measure room SQLite statements for cursor bursts, drawing edits and duplicate patches.
 - Show the current version and link to GitHub in the top bar.
 - Archive main performance results and compare PRs with historical baselines.
 - License ShareDraw under the MIT License.

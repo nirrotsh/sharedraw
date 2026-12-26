@@ -40,17 +40,38 @@ export class LocalRoom extends Room {
  async setOutage(on){
    this.ctx.storage.kv.put("unavailable",on)
  }
+ // Instrument only the synchronous handler. Exclude harness setup and verification.
+ measureFrames(socket,message,count){
+   const sql=this.ctx.storage.sql
+   const exec=sql.exec
+   const stats={reads:0,writes:0}
+   sql.exec=(query,...args)=>{
+     if(query.startsWith("SELECT")) stats.reads++
+     else stats.writes++
+     return exec.call(sql,query,...args)
+   }
+   try{
+     const raw=JSON.stringify(message)
+     for(let i=0;i<count;i++) this.webSocketMessage(socket,raw)
+     return stats
+   }finally{
+     sql.exec=exec
+   }
+ }
  draw(elements){
    const storage=this.ctx.storage.sql
    const state=JSON.parse(storage.exec("SELECT value FROM meta").one().value)
    const time=Date.now()
-   this.webSocketMessage({
+   const socket={
      deserializeAttachment:()=>({until:time+60000,user:state.grants[0].user,peer:{role:"host"}}),
      send(){},
      close(){throw Error("Drawing rejected")}
-   },JSON.stringify({type:"patch",elements}))
+   }
+   const pointers=this.measureFrames(socket,{type:"pointer",x:10,y:20},20)
+   const patch=this.measureFrames(socket,{type:"patch",elements},1)
+   const replay=this.measureFrames(socket,{type:"patch",elements},1)
    const {version}=JSON.parse(storage.exec("SELECT value FROM shapes WHERE id=?",elements[0].id).one().value)
-   return {time,version}
+   return {time,version,pointers,patch,replay}
  }
  async flushDirectory(){
    await this.alarm()
@@ -321,6 +342,18 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
         assert.equal(result.status, 200);
         const edit = await result.json();
         assert.equal(edit.version, version);
+        const { pointers, patch, replay } = edit;
+        t.diagnostic(
+          "Room SQLite statements " +
+            JSON.stringify({ version, pointers, patch, replay }),
+        );
+        assert.equal(pointers.writes, 0);
+        assert.ok(pointers.reads <= 20);
+        // A cold patch may hydrate the scene once, in addition to checking room metadata.
+        assert.ok(patch.reads <= 2);
+        assert.equal(patch.writes, 2);
+        assert.ok(replay.reads <= 1);
+        assert.equal(replay.writes, 0);
         return edit.time;
       };
       const flush = async () =>

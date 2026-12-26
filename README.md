@@ -125,3 +125,12 @@ status. This measures readiness on loopback, excluding Google sign-in and
 real network latency. `test-results/startup.json` records times and decoded
 JavaScript file sizes by that point. Download the startup artifact from
 Actions for both revisions. The comparison is advisory during calibration.
+
+### Room storage measurements
+
+Run `npm run test:worker` and look for **Room SQLite statements**. The
+Miniflare harness counts statements inside the synchronous WebSocket handler
+for 20 pointer events, one accepted single-shape patch and its duplicate.
+The first edit hydrates the scene. The second reuses it after a directory
+flush. Counts exclude fixture queries, alarms and D1. These measure SQL calls,
+not billable rows or time. The harness restores the SQL method after each sample.
