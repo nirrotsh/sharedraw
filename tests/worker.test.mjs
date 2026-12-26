@@ -13,28 +13,47 @@ export class LocalRoom extends Room {
  async exerciseFrameAccess(){
    const now=Date.now()
    await this.initialize({id:"frames",title:"Frames",created:now,expires:now+60000},{id:"old",name:"Old"},"",[])
-   const pointer=(user,until=now+60000)=>{
+   const guest={id:"invite",user:"guest",name:"Guest",role:"editor",guestHours:1,expires:now+30000}
+   this.ctx.storage.sql.exec("UPDATE meta SET value=json_insert(value,'$.grants[#]',json(?))",JSON.stringify(guest))
+   const pointer=(user,role="host",until=now+120000)=>{
      let closed=0
-     this.webSocketMessage({
-       deserializeAttachment:()=>({user,until,peer:{id:"peer",role:"host"}}),
+     const socket={
+       deserializeAttachment:()=>({user,until,peer:{id:"peer",role}}),
        close(code){closed=code}
-     },JSON.stringify({type:"pointer",x:1,y:2}))
-     return closed
+     }
+     const {reads}=this.measureFrames(socket,{type:"pointer",x:1,y:2},1)
+     return {closed,reads}
    }
    const first=pointer("old")
-   const sql=this.ctx.storage.sql,exec=sql.exec
-   let reads=0,warm
-   sql.exec=(query,...args)=>{
-     if(query.startsWith("SELECT"))reads++
-     return exec.call(sql,query,...args)
+   const warm=pointer("old")
+   const expired=pointer("old","host",0).closed
+   const editor=pointer("guest","editor").closed
+   // Advance time only during synchronous frames, keeping the socket lease valid.
+   const clock=Date.now
+   let grantExpired,boardExpired
+   try{
+     Date.now=()=>guest.expires
+     grantExpired=pointer("guest","editor").closed
+     Date.now=()=>now+60000
+     boardExpired=pointer("old").closed
+   }finally{Date.now=clock}
+   const post=async(action,body)=>{
+     const response=await this.fetch(new Request("https://room/"+action,{
+       method:"POST",headers:{"X-Actor":JSON.stringify({id:"old"})},body:JSON.stringify(body)
+     }))
+     if(!response.ok) throw Error("Failed "+action)
    }
-   try{warm=pointer("old")}finally{sql.exec=exec}
-   const expired=pointer("old",0)
+   await post("access",{id:guest.id,role:"viewer"})
+   const demoted=pointer("guest","editor").closed
+   const viewer=pointer("guest","viewer").closed
+   await post("end",{})
+   const ended=pointer("guest","viewer").closed
+   pointer("old")
    await this.claim("new","New")
-   const revoked=pointer("old"),accepted=pointer("new")
+   const revoked=pointer("old").closed,accepted=pointer("new").closed
    await this.erase()
-   const erased=pointer("new")
-   return {first,warm,reads,expired,revoked,accepted,erased}
+   const erased=pointer("new").closed
+   return {first,warm,expired,editor,grantExpired,boardExpired,demoted,viewer,ended,revoked,accepted,erased}
  }
  async claim(owner,name){
    if(this.ctx.storage.kv.get("unavailable")) throw Error("simulated room outage")
@@ -84,7 +103,7 @@ export class LocalRoom extends Room {
      sql.exec=exec
    }
  }
- draw(elements){
+ draw(elements,failSave){
    const storage=this.ctx.storage.sql
    const state=JSON.parse(storage.exec("SELECT value FROM meta").one().value)
    const time=Date.now()
@@ -94,6 +113,20 @@ export class LocalRoom extends Room {
      close(){throw Error("Drawing rejected")}
    }
    const pointers=this.measureFrames(socket,{type:"pointer",x:10,y:20},20)
+   if(failSave){
+     const exec=storage.exec
+     storage.exec=(query,...args)=>{
+       if(query.startsWith("INSERT OR REPLACE INTO meta")) throw Error("metadata outage")
+       return exec.call(storage,query,...args)
+     }
+     try{
+       this.webSocketMessage(socket,JSON.stringify({type:"patch",elements}))
+       throw Error("Expected metadata write")
+     }catch(error){
+       if(error.message!=="metadata outage") throw error
+     }finally{storage.exec=exec}
+     return this.measureFrames(socket,{type:"pointer",x:1,y:2},1)
+   }
    const patch=this.measureFrames(socket,{type:"patch",elements},1)
    const replay=this.measureFrames(socket,{type:"patch",elements},1)
    const {version}=JSON.parse(storage.exec("SELECT value FROM shapes WHERE id=?",elements[0].id).one().value)
@@ -141,7 +174,7 @@ export default {
  }
  if(path==='/test-draw'){
    const id=new URL(request.url).searchParams.get("id")
-   return Response.json(await env.ROOMS.getByName(id).draw(await request.json()))
+   return Response.json(await env.ROOMS.getByName(id).draw(await request.json(),new URL(request.url).searchParams.has("failSave")))
  }
  if(path==='/test-flush'){
    await env.ROOMS.getByName(new URL(request.url).searchParams.get("id")).flushDirectory()
@@ -214,13 +247,18 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   t.after(() => mf.dispose());
   const db = await migrate(mf);
   await t.test(
-    "warm frames skip SQL reads but enforce lease, claim and erasure",
+    "cached frames enforce expiry, role changes, interview end, claim and erasure",
     async () => {
       const result = await mf.dispatchFetch(origin + "/test-frame-access");
       assert.deepEqual(await result.json(), {
-        first: 0,
-        warm: 0,
-        reads: 0,
+        first: { closed: 0, reads: 1 },
+        warm: { closed: 0, reads: 0 },
+        editor: 0,
+        grantExpired: 4003,
+        boardExpired: 4003,
+        demoted: 4003,
+        viewer: 0,
+        ended: 4003,
         expired: 4001,
         revoked: 4003,
         accepted: 0,
@@ -390,11 +428,12 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
             JSON.stringify({ version, pointers, patch, replay }),
         );
         assert.equal(pointers.writes, 0);
-        assert.ok(pointers.reads <= 20);
-        // A cold patch may hydrate the scene once, in addition to checking room metadata.
-        assert.ok(patch.reads <= 2);
+        // Only initial load and a successful alarm flush require fresh metadata.
+        assert.equal(pointers.reads, version === 2 ? 0 : 1);
+        // Only the first patch needs to hydrate the scene.
+        assert.equal(patch.reads, version === 1 ? 1 : 0);
         assert.equal(patch.writes, 2);
-        assert.ok(replay.reads <= 1);
+        assert.equal(replay.reads, 0);
         assert.equal(replay.writes, 0);
         return edit.time;
       };
@@ -419,6 +458,19 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       assert.ok(secondEdit > firstEdit);
       await flush();
       assert.ok((await boards(owner))[0].updated >= secondEdit);
+      const thirdEdit = await draw(3);
+      await flush();
+      assert.ok((await boards(owner))[0].updated >= thirdEdit);
+
+      // A failed save must discard the mutated snapshot before the next frame.
+      const retry = await mf.dispatchFetch(
+        origin + "/test-draw?failSave&id=" + id,
+        {
+          method: "POST",
+          body: JSON.stringify([{ ...rectangle, version: 4 }]),
+        },
+      );
+      assert.deepEqual(await retry.json(), { reads: 1, writes: 0 });
     },
   );
   const invite = await (
