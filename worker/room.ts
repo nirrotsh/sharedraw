@@ -17,7 +17,6 @@ import {
   heartbeatReply,
   type Board,
   type Brief,
-  type Role,
   type Peer,
   type Person,
   day,
@@ -30,30 +29,7 @@ type Connection = {
   guestUntil?: number;
 };
 import { type Shape, parsePatch } from "./shapes";
-type Grant = {
-  id: string;
-  name: string;
-  role: Role;
-  user?: string;
-  guestHours?: number;
-  digest?: string;
-  expires?: number;
-};
-const active = (grant: Grant, now: number) => (grant.expires ?? Infinity) > now;
-// Reserve guest names when issuing the code so pending invitations are distinguishable.
-function availableName(grants: Grant[], requested: string, now: number) {
-  const taken = new Set(
-    grants
-      .filter((g) => (g.user || g.guestHours) && active(g, now))
-      .map((g) => g.name.toLowerCase()),
-  );
-  let label = requested;
-  for (let n = 2; taken.has(label.toLowerCase()); n++) {
-    label =
-      requested.slice(0, 35).replace(/[\uD800-\uDBFF]$/, "") + " (" + n + ")";
-  }
-  return label;
-}
+import { active, availableName, type Grant } from "./grants";
 type State = {
   directoryPending?: boolean;
   modified?: number;

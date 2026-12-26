@@ -21,4 +21,39 @@ export default [
       "react-hooks/exhaustive-deps": "error",
     },
   },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "(^|/)(worker|tests)/|^node:",
+              message:
+                "Browser modules must not depend on Worker, Node or test code.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["worker/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex:
+                "(^|/)tests/|(^|/)src/(?!(shared|contracts|sync)(\\.ts)?$)|^(react|react-dom)(/|$)",
+              message:
+                "Only shared protocol, contract and sync modules may cross into the Worker.",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ];

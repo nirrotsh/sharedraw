@@ -157,3 +157,11 @@ for 20 pointer events, one accepted single-shape patch and its duplicate.
 The first edit hydrates the scene. The second reuses it after a directory
 flush. Counts exclude fixture queries, alarms and D1. These measure SQL calls,
 not billable rows or time. The harness restores the SQL method after each sample.
+
+### Type checking and module boundaries
+
+Run `npm run typecheck` to check the browser (`src/tsconfig.json`), Cloudflare
+Worker (`worker/tsconfig.json`) and test harness (root `tsconfig.json`).
+Tests exercise both environments. Production projects declare their own globals.
+Keep shared types and synchronization helpers free of browser and Worker APIs.
+ESLint restricts cross-layer imports to the shared modules.
