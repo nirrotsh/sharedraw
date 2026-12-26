@@ -12,6 +12,7 @@
 - Validate board and room inputs and bound incoming cursor coordinates.
 - Measure room SQLite statements for cursor bursts, drawing edits and duplicate patches.
 - Show the current version and link to GitHub in the top bar.
+- Separate WebSocket connection, lease and retry handling from React rendering.
 - Send pending drawing edits every 32 ms instead of 80 ms for faster collaboration.
 - Archive main performance results and compare PRs with historical baselines.
 - Cache drawing order and isolate mutable fields when copying elements.
