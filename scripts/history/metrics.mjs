@@ -10,6 +10,12 @@ export function median(values) {
     2
   );
 }
+export function syncLatency(samples) {
+  assert.equal(samples.length, 20);
+  assert.ok(samples.every((n) => Number.isFinite(n) && n > 0));
+  const sorted = samples.slice().sort((a, b) => a - b);
+  return { median: median(sorted), p95: sorted[18] };
+}
 export function metrics(prefix, control = false) {
   const result = {};
   const sizes = control ? {} : read(prefix + "size.json"),
@@ -33,6 +39,12 @@ export function metrics(prefix, control = false) {
       result["startup / " + screen + " / median"] = median(values);
       result["startup / " + screen + " / p95"] = values[18];
     }
+  }
+  if (existsSync(prefix + "sync.json")) {
+    for (const [key, value] of Object.entries(
+      syncLatency(read(prefix + "sync.json")),
+    ))
+      result["sync / click to remote canvas / " + key] = value;
   }
   for (const [name, n] of Object.entries(result))
     assert.ok(Number.isFinite(n) && n > 0, name);
@@ -61,9 +73,11 @@ export function references(history, pin) {
 
 export function compare(samples, refs, controls = []) {
   return Object.keys(samples[0]).map((name) => {
-    const singleStartup =
-      name.startsWith("startup") && controls.length && !(name in controls[0]);
-    const values = (singleStartup ? samples.slice(0, 1) : samples).map(
+    const singleBrowserSample =
+      /^(startup|sync) /.test(name) &&
+      controls.length &&
+      !(name in controls[0]);
+    const values = (singleBrowserSample ? samples.slice(0, 1) : samples).map(
       (s) => s[name],
     );
     assert.ok(values.every(Number.isFinite), name);
@@ -80,7 +94,7 @@ export function compare(samples, refs, controls = []) {
     const breached = deltas.some((d) => d !== null && d > limit);
     const confirm = breached && !size && samples.length < 3;
     const ratios =
-      size || singleStartup
+      size || singleBrowserSample
         ? []
         : controls.map((s, i) => (100 * (values[i] - s[name])) / s[name]);
     assert.ok(ratios.every(Number.isFinite), name);
