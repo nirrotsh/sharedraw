@@ -1,4 +1,4 @@
-import type { RoomResults, Success } from "../src/contracts";
+import type { RoomResults } from "../src/contracts";
 import { hash, inviteCode, normalizeCode, displayName } from "./access";
 import {
   closeLease,
@@ -317,7 +317,7 @@ export class Room extends DurableObject<Env> {
         ...attachment(socket),
         until: Math.min(now + 5 * 60000, actor.until),
       });
-      return Response.json({ ok: true } satisfies Success);
+      return Response.json({ ok: true } satisfies RoomResults<never>["renew"]);
     }
     if (action === "check" && me.role !== "viewer") {
       const { index, done } = body;
@@ -365,7 +365,9 @@ export class Room extends DurableObject<Env> {
   private publishBrief(s: State) {
     this.modified(s);
     this.broadcast({ type: "brief", brief: s.brief });
-    return Response.json({ ok: true } satisfies Success);
+    return Response.json({ ok: true } satisfies RoomResults<never>["check"] &
+      RoomResults<never>["timer"] &
+      RoomResults<never>["end"]);
   }
   private async openRoom(s: State, actor: Actor, grant: Grant, now: number) {
     if (!hasConnectionSlot(this.ctx.getWebSockets(), actor.id, now))
@@ -468,7 +470,7 @@ export class Room extends DurableObject<Env> {
       }
       if (target.user && !target.guestHours) await this.updateDirectory(s);
       else this.save(s);
-      return Response.json({ ok: true } satisfies Success);
+      return Response.json({ ok: true } satisfies RoomResults<never>["access"]);
     }
     return failure("Unknown recipient.");
   }
@@ -486,9 +488,11 @@ export class Room extends DurableObject<Env> {
         "INSERT INTO shots VALUES(?,?,?)",
         crypto.randomUUID(),
         Date.now(),
-        JSON.stringify(elements),
+        JSON.stringify(elements satisfies RoomResults<Shape>["download"]),
       );
-      return Response.json({ ok: true } satisfies Success);
+      return Response.json({
+        ok: true,
+      } satisfies RoomResults<never>["snapshot"]);
     } else {
       const row = this.sql
         .exec<{ value: string }>(

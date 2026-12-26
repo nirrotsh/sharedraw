@@ -8,8 +8,8 @@ import type {
   RoomRequests,
   RoomResults,
 } from "./contracts";
-export type { Account, BoardEntry, ClaimResult } from "./contracts";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+export type { Account, BoardEntry, ClaimResult } from "./contracts";
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {

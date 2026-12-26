@@ -34,6 +34,7 @@ import {
   FileText,
 } from "lucide-react";
 import { boardApi, boardId, guestId } from "./api";
+import type { RoomRequests, RoomResults } from "./contracts";
 import { useRoom } from "./useRoom";
 import {
   participantLabel,
@@ -72,11 +73,7 @@ function Modal({
 function Share({ close }: { close: () => void }) {
   const [people, setPeople] = useState<Person[]>([]),
     [guest, setGuest] = useState(true),
-    [invite, setInvite] = useState<{
-      code: string;
-      name: string;
-      id: string;
-    }>(),
+    [invite, setInvite] = useState<RoomResults<never>["invite"]>(),
     [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false),
     [error, setError] = useState("");
@@ -94,16 +91,16 @@ function Share({ close }: { close: () => void }) {
     setBusy(true);
     try {
       const fields = new FormData(e.currentTarget);
-      const result = await boardApi("invite", {
-        role: fields.get("role") === "editor" ? "editor" : "viewer",
-        ...(guest
-          ? {
-              name: String(fields.get("name") ?? ""),
-              hours: Number(fields.get("hours")),
-            }
-          : {}),
-        guest,
-      });
+      const role = fields.get("role") === "editor" ? "editor" : "viewer";
+      const hours = Number(fields.get("hours"));
+      if (guest && (!Number.isInteger(hours) || hours < 1 || hours > 24))
+        throw new Error("Choose between 1 and 24 hours.");
+      const result = await boardApi(
+        "invite",
+        guest
+          ? { role, guest: true, name: String(fields.get("name") ?? ""), hours }
+          : { role, guest: false },
+      );
       setInvite(result);
       load();
     } catch (e) {
@@ -346,10 +343,7 @@ export default function Room() {
         .catch((e) => setWarning(e.message));
   }, [host, setWarning]);
   async function action(
-    ...args:
-      | ["timer"]
-      | ["snapshot"]
-      | ["check", import("./contracts").RoomRequests["check"]]
+    ...args: ["timer"] | ["snapshot"] | ["check", RoomRequests["check"]]
   ) {
     const [name, data] = args;
     try {

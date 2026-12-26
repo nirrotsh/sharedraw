@@ -21,7 +21,9 @@ export type RoomRequests = {
   member: { lookupOnly?: boolean };
   renew: { peer: string };
   check: { index: number; done: boolean };
-  invite: { role: RoleChoice; guest?: boolean; name?: string; hours?: number };
+  invite:
+    | { role: RoleChoice; guest?: false }
+    | { role: RoleChoice; guest: true; name: string; hours?: number };
   access: { id: string; role: RoleChoice | "remove" };
   download: { id: string };
   people: undefined;
@@ -31,7 +33,7 @@ export type RoomRequests = {
   delete: Empty;
 };
 export type RoomArgs<K extends keyof RoomRequests> = {
-  [P in K]: P extends "people"
+  [P in K]: RoomRequests[P] extends undefined
     ? [path: P]
     : [path: P, body: RoomRequests[P], id?: string];
 }[K];
@@ -49,7 +51,7 @@ export type ClaimResult = {
 export type BoardEntry = Omit<Board, "expires"> & {
   owner: string;
   role: "owner" | "editor" | "viewer";
-  updated: number;
+  updated: number | null;
   expires: number | null;
 };
 export type Results = {

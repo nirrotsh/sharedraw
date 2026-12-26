@@ -16,3 +16,32 @@ request("claim");
 room("access", { id: "invite", role: "host" });
 // @ts-expect-error Board creation requires a title
 request("boards", { temporary: true });
+import type {
+  Requests,
+  Results,
+  RoomRequests,
+  RoomResults,
+} from "../src/contracts";
+type EqualKeys<A, B> = Exclude<keyof A, keyof B> | Exclude<keyof B, keyof A>;
+type AssertNever<T extends never> = T;
+type ApiKeys = AssertNever<EqualKeys<Requests, Results>>;
+type RoomKeys = AssertNever<EqualKeys<RoomRequests, RoomResults<unknown>>>;
+const list: Promise<Results["boards"]> = request("boards");
+request("me");
+request("auth/sign-in/social", { callbackURL: "/" });
+request("auth/sign-out", {});
+room("join", { code: "example" }, "board");
+room("delete", {}, "board");
+room("renew", { peer: "peer" });
+room("download", { id: "shot" });
+room("invite", { guest: true, role: "viewer", name: "Guest", hours: 2 });
+// @ts-expect-error Guest invitations need a display name
+room("invite", { guest: true, role: "viewer" });
+// @ts-expect-error An empty POST body is required
+room("timer");
+// @ts-expect-error Do not accept arbitrary fields for an empty POST
+room("end", { role: "host" });
+// @ts-expect-error Sign-out is a POST
+request("auth/sign-out");
+// @ts-expect-error Account lookup is a GET
+request("me", {});
