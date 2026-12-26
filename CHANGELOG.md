@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cache drawing order and isolate mutable fields when copying elements.
 - Report bundle sizes and contributors by loading stage.
 - Show the current version and link to GitHub in the top bar.
 - Archive main performance results and compare PRs with historical baselines.

@@ -71,3 +71,37 @@ test("batch sizes count multibyte UTF-8 rather than UTF-16 units", () => {
   assert.equal(frames.length, 2);
   assert.ok(frames.every((frame) => Buffer.byteLength(frame) <= PATCH_LIMIT));
 });
+
+test("cached ordering follows moves, inserts, equal indices and reconnects", () => {
+  const q = create();
+  const ids = () => q.elements.map((e) => e.id);
+  q.initialize([item("b"), item("a")], true);
+  assert.deepEqual(ids(), ["a", "b"]);
+  q.receive([{ ...item("a", 2), index: "a1" }]);
+  assert.deepEqual(ids(), ["b", "a"]);
+  q.local({ ...item("b", 2), index: "a2" });
+  q.local(item("c"));
+  assert.deepEqual(ids(), ["c", "a", "b"]);
+  q.initialize([item("x")], false);
+  assert.deepEqual(ids(), ["x"]);
+});
+
+test("editor copies cannot mutate nested scene data or pending writes", () => {
+  const shape = {
+    ...item("a"),
+    points: [[1, 2]],
+    groups: [] as string[],
+    binding: { point: [3, 4] },
+  };
+  const q = new SceneSync<typeof shape>();
+  q.local(shape);
+  const [rendered] = q.elements;
+  rendered.points[0][0] = 99;
+  rendered.groups.push("changed");
+  rendered.binding.point.pop();
+  rendered.version++;
+  assert.deepEqual(q.elements, [shape]);
+  q.flush((raw) => assert.deepEqual(JSON.parse(raw).elements, [shape]));
+  q.receive([{ ...shape, version: 3 }], true);
+  assert.equal(q.elements[0].version, 3);
+});
