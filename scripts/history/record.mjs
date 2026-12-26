@@ -1,10 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync, copyFileSync, mkdirSync, cpSync } from "node:fs";
-import { read } from "./metrics.mjs";
+import { applyBackfill, read } from "./metrics.mjs";
 const { GITHUB_SHA: sha, GITHUB_RUN_ID: run } = process.env;
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const file = "archive/docs/history.json";
 const history = read(file);
+applyBackfill(
+  history,
+  read("measurements/backfill.json"),
+  Number(run),
+  read("measurements/result.json").environment,
+);
 const pr = git("show", "-s", "--format=%s", sha).match(
   /(?:Merge pull request #|\(#)(\d+)/,
 );

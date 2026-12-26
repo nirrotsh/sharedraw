@@ -16,6 +16,15 @@ The dashboard separates main snapshots from imported PR runs. Use the metric,
 series and UTC date controls to inspect changes. Click a run or commit in the
 table for details.
 
+SQLite metrics count statements for 20 pointer frames, one patch and its
+replay, on cold, warm and post-flush paths. Worker tests enforce exact counts
+because percentage budgets cannot represent a zero baseline.
+
+Main snapshots for #15 and #16 reuse verified PR builds. The #17 and #22
+sync samples compare the 80 ms and 32 ms drawing intervals using the same
+two-browser harness on the original revisions. Their sync links point to the
+backfill run. Dates identify commits, not the later measurement time.
+
 Each successful measurement on a push to main archives JSON samples in the
 performance-history branch. The first measured snapshot of a version becomes
 its release reference. PR checks compare with the latest main snapshot, the

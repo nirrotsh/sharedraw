@@ -114,3 +114,32 @@ export function compare(samples, refs, controls = []) {
     };
   });
 }
+
+export function sqliteMetrics(report) {
+  const values = {};
+  for (const phase of ["cold", "warm", "after flush"])
+    for (const operation of ["pointers", "patch", "replay"])
+      for (const counter of ["reads", "writes"]) {
+        const n = report[phase]?.[operation]?.[counter];
+        const key = ["sqlite", phase, operation, counter].join(" / ");
+        assert.ok(Number.isSafeInteger(n) && n >= 0, key);
+        values[key] = n;
+      }
+  return values;
+}
+
+export function applyBackfill(history, additions, run, environment) {
+  for (const item of additions) {
+    const row = history.find((r) => r.kind === "main" && r.sha === item.sha);
+    if (item.kind === "main") {
+      if (!row) history.push(item);
+      continue;
+    }
+    assert.ok(row, "Missing sync target");
+    if (row.values["sync / click to remote canvas / median"] !== undefined)
+      continue;
+    Object.assign(row.values, item.values);
+    row.syncRun = run;
+    row.syncEnvironment = environment;
+  }
+}

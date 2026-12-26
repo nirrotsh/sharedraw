@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compare, references, syncLatency } from "./metrics.mjs";
+import {
+  applyBackfill,
+  sqliteMetrics,
+  compare,
+  references,
+  syncLatency,
+} from "./metrics.mjs";
 test("rolling history excludes PRs and keeps release and fixed anchors", () => {
   const rows = Array.from({ length: 12 }, (_, i) => ({
     kind: "main",
@@ -65,4 +71,42 @@ test("sync latency uses 20 valid samples and nearest-rank p95", () => {
   assert.throws(() => syncLatency(samples.slice(1)));
   samples[0] = 0;
   assert.throws(() => syncLatency(samples));
+});
+
+test("SQLite reports preserve zeros and reject missing or invalid counts", () => {
+  const stats = { reads: 0, writes: 2 };
+  const frames = { pointers: stats, patch: stats, replay: stats };
+  const report = { cold: frames, warm: frames, "after flush": frames };
+  const values = sqliteMetrics(report);
+  assert.equal(Object.keys(values).length, 18);
+  assert.equal(values["sqlite / warm / pointers / reads"], 0);
+  assert.equal(values["sqlite / after flush / patch / writes"], 2);
+  assert.throws(() => sqliteMetrics({ cold: frames }));
+  stats.reads = -1;
+  assert.throws(() => sqliteMetrics(report));
+});
+
+test("backfill preserves imported PRs, existing results and original run links on retry", () => {
+  const key = "sync / click to remote canvas / median";
+  const history = [
+    { kind: "head", sha: "a", run: 1, values: { cpu: 5 } },
+    { kind: "main", sha: "b", run: 2, values: { cpu: 8 } },
+  ];
+  const additions = [
+    { ...history[0], kind: "main" },
+    { sha: "b", values: { [key]: 42 } },
+  ];
+  applyBackfill(history, additions, 3, "runner");
+  applyBackfill(history, additions, 4, "different runner");
+  assert.equal(history.length, 3);
+  assert.equal(history[0].kind, "head");
+  assert.equal(history[2].kind, "main");
+  assert.deepEqual(history[1], {
+    kind: "main",
+    sha: "b",
+    run: 2,
+    values: { cpu: 8, [key]: 42 },
+    syncRun: 3,
+    syncEnvironment: "runner",
+  });
 });

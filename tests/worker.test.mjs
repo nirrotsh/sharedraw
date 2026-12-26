@@ -2,7 +2,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mockGoogle, migrate } from "./google.mjs";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 
 // The harness is loaded only into an isolated Miniflare instance. It invokes
@@ -414,6 +414,7 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
         groupIds: [],
         boundElements: null,
       };
+      const sqlite = {};
       const draw = async (version) => {
         const result = await mf.dispatchFetch(origin + "/test-draw?id=" + id, {
           method: "POST",
@@ -435,6 +436,8 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
         assert.equal(patch.writes, 2);
         assert.equal(replay.reads, 0);
         assert.equal(replay.writes, 0);
+        const phase = ["cold", "warm", "after flush"][version - 1];
+        sqlite[phase] = { pointers, patch, replay };
         return edit.time;
       };
       const flush = async () =>
@@ -459,6 +462,8 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       await flush();
       assert.ok((await boards(owner))[0].updated >= secondEdit);
       const thirdEdit = await draw(3);
+      if (process.env.SQLITE_REPORT)
+        writeFileSync(process.env.SQLITE_REPORT, JSON.stringify(sqlite));
       await flush();
       assert.ok((await boards(owner))[0].updated >= thirdEdit);
 
