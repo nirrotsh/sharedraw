@@ -10,6 +10,32 @@ import { createHash, randomBytes } from "node:crypto";
 const harness = `
 import worker, {Room} from "./index.js";
 export class LocalRoom extends Room {
+ async exerciseFrameAccess(){
+   const now=Date.now()
+   await this.initialize({id:"frames",title:"Frames",created:now,expires:now+60000},{id:"old",name:"Old"},"",[])
+   const pointer=(user,until=now+60000)=>{
+     let closed=0
+     this.webSocketMessage({
+       deserializeAttachment:()=>({user,until,peer:{id:"peer",role:"host"}}),
+       close(code){closed=code}
+     },JSON.stringify({type:"pointer",x:1,y:2}))
+     return closed
+   }
+   const first=pointer("old")
+   const sql=this.ctx.storage.sql,exec=sql.exec
+   let reads=0,warm
+   sql.exec=(query,...args)=>{
+     if(query.startsWith("SELECT"))reads++
+     return exec.call(sql,query,...args)
+   }
+   try{warm=pointer("old")}finally{sql.exec=exec}
+   const expired=pointer("old",0)
+   await this.claim("new","New")
+   const revoked=pointer("old"),accepted=pointer("new")
+   await this.erase()
+   const erased=pointer("new")
+   return {first,warm,reads,expired,revoked,accepted,erased}
+ }
  async claim(owner,name){
    if(this.ctx.storage.kv.get("unavailable")) throw Error("simulated room outage")
    const result=await super.claim(owner,name)
@@ -86,6 +112,7 @@ export class LocalRoom extends Room {
 export default {
  async fetch(request,env,ctx){
  const path=new URL(request.url).pathname
+ if(path==='/test-frame-access')return Response.json(await env.ROOMS.getByName('frames').exerciseFrameAccess())
  if(path==='/test-outage'){
    const query=new URL(request.url).searchParams
    await env.ROOMS.getByName(query.get("id")).setOutage(query.has("on"))
@@ -165,6 +192,21 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   );
   t.after(() => mf.dispose());
   const db = await migrate(mf);
+  await t.test(
+    "warm frames skip SQL reads but enforce lease, claim and erasure",
+    async () => {
+      const result = await mf.dispatchFetch(origin + "/test-frame-access");
+      assert.deepEqual(await result.json(), {
+        first: 0,
+        warm: 0,
+        reads: 0,
+        expired: 4001,
+        revoked: 4003,
+        accepted: 0,
+        erased: 4003,
+      });
+    },
+  );
   const post = (path, body, cookie = "", source = origin) =>
     mf.dispatchFetch(origin + "/api/" + path, {
       method: "POST",

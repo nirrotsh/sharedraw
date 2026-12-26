@@ -7,6 +7,7 @@
 - Archive main performance results and compare PRs with historical baselines.
 - License ShareDraw under the MIT License.
 - Compare cold browser startup and JavaScript loaded before each screen is ready.
+- Reuse room metadata across WebSocket frames while checking access on every message.
 
 ## 0.1.1 - 2026-12-25
 
