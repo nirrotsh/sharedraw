@@ -1,36 +1,15 @@
-import { boardIdPattern, type RoomAction } from "./shared";
-import type { Board, Person, Snapshot, User } from "./shared";
+import { boardIdPattern } from "./shared";
+import type {
+  Created,
+  CreateBoard,
+  Requests,
+  Results,
+  RoomArgs,
+  RoomRequests,
+  RoomResults,
+} from "./contracts";
+export type { Account, BoardEntry, ClaimResult } from "./contracts";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-export type Account = {
-  user: User | null;
-  google: boolean;
-};
-export type ClaimResult = {
-  count: number;
-  claimed: number;
-  pending: number;
-  unavailable: number;
-};
-export type BoardEntry = Omit<Board, "expires"> & {
-  owner: string;
-  role: "owner" | "editor" | "viewer";
-  updated: number;
-  expires: number | null;
-};
-type Results = {
-  me: Account;
-  boards: BoardEntry[];
-  claim: ClaimResult;
-  "auth/sign-in/social": { url: string };
-  "auth/sign-out": unknown;
-};
-type RoomResults = {
-  member: { member: boolean };
-  delete: { ok: true; pending: boolean };
-  people: { people: Person[]; shots: Snapshot[] };
-  invite: { code: string; id: string; name: string };
-  download: ExcalidrawElement[];
-};
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -59,10 +38,10 @@ async function request<T>(path: string, body?: object): Promise<T> {
   }
   return data as T;
 }
-export function api(path: "boards", body: object): Promise<{ id: string }>;
+export function api(path: "boards", body: CreateBoard): Promise<Created>;
 export function api<K extends keyof Results>(
   path: K,
-  body?: object,
+  ...args: Requests[K]
 ): Promise<Results[K]>;
 export function api(path: string, body?: object) {
   return request(path, body);
@@ -77,12 +56,9 @@ export const guestId =
 export const guestQuery = guestId
   ? "?guest=" + encodeURIComponent(guestId)
   : "";
-export const boardApi = <K extends RoomAction>(
-  path: K,
-  body?: object,
-  id = boardId,
-) =>
-  request<K extends keyof RoomResults ? RoomResults[K] : { ok: boolean }>(
-    "boards/" + id + "/" + path + guestQuery,
-    body,
-  );
+export function boardApi<K extends keyof RoomRequests>(
+  ...args: RoomArgs<K>
+): Promise<RoomResults<ExcalidrawElement>[K]>;
+export function boardApi(path: string, body?: object, id = boardId) {
+  return request("boards/" + id + "/" + path + guestQuery, body);
+}

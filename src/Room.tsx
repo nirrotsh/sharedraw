@@ -93,8 +93,15 @@ function Share({ close }: { close: () => void }) {
     setInvite(undefined);
     setBusy(true);
     try {
+      const fields = new FormData(e.currentTarget);
       const result = await boardApi("invite", {
-        ...Object.fromEntries(new FormData(e.currentTarget)),
+        role: fields.get("role") === "editor" ? "editor" : "viewer",
+        ...(guest
+          ? {
+              name: String(fields.get("name") ?? ""),
+              hours: Number(fields.get("hours")),
+            }
+          : {}),
         guest,
       });
       setInvite(result);
@@ -110,6 +117,7 @@ function Share({ close }: { close: () => void }) {
     location.pathname +
     (guest && invite ? "?guest=" + invite.id : "");
   async function access(id: string, role: string) {
+    if (role !== "viewer" && role !== "editor" && role !== "remove") return;
     try {
       await boardApi("access", { id, role });
       setInvite(undefined);
@@ -337,9 +345,16 @@ export default function Room() {
         .then((d) => setShots(d.shots))
         .catch((e) => setWarning(e.message));
   }, [host, setWarning]);
-  async function action(name: "timer" | "check" | "snapshot", data = {}) {
+  async function action(
+    ...args:
+      | ["timer"]
+      | ["snapshot"]
+      | ["check", import("./contracts").RoomRequests["check"]]
+  ) {
+    const [name, data] = args;
     try {
-      await boardApi(name, data);
+      if (name === "check") await boardApi(name, data);
+      else await boardApi(name, {});
       if (name === "snapshot") setShots((await boardApi("people")).shots);
     } catch (e) {
       setWarning((e as Error).message);

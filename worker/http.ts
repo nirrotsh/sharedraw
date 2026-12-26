@@ -1,5 +1,6 @@
+import type { ApiFailure } from "../src/contracts";
 export const failure = (error: string, status = 400) =>
-  Response.json({ error }, { status });
+  Response.json({ error } satisfies ApiFailure, { status });
 const MAX_BODY = 16_384;
 export async function readBody(
   request: Request,

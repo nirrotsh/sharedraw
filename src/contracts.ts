@@ -1,0 +1,75 @@
+import type { Board, Person, Snapshot, User } from "./shared";
+export type ApiFailure = { error: string };
+type Empty = Record<string, never>;
+export type CreateBoard = {
+  title: string;
+  prompt?: string;
+  tasks?: string;
+  temporary?: boolean;
+};
+export type Created = { id: string };
+export type Requests = {
+  me: [];
+  boards: [];
+  claim: [body: { key: string }];
+  "auth/sign-in/social": [body: { callbackURL: string }];
+  "auth/sign-out": [body: Empty];
+};
+type RoleChoice = "editor" | "viewer";
+export type RoomRequests = {
+  join: { code: string };
+  member: { lookupOnly?: boolean };
+  renew: { peer: string };
+  check: { index: number; done: boolean };
+  invite: { role: RoleChoice; guest?: boolean; name?: string; hours?: number };
+  access: { id: string; role: RoleChoice | "remove" };
+  download: { id: string };
+  people: undefined;
+  timer: Empty;
+  end: Empty;
+  snapshot: Empty;
+  delete: Empty;
+};
+export type RoomArgs<K extends keyof RoomRequests> = {
+  [P in K]: P extends "people"
+    ? [path: P]
+    : [path: P, body: RoomRequests[P], id?: string];
+}[K];
+export type Success = { ok: true };
+export type Account = {
+  user: User | null;
+  google: boolean;
+};
+export type ClaimResult = {
+  count: number;
+  claimed: number;
+  pending: number;
+  unavailable: number;
+};
+export type BoardEntry = Omit<Board, "expires"> & {
+  owner: string;
+  role: "owner" | "editor" | "viewer";
+  updated: number;
+  expires: number | null;
+};
+export type Results = {
+  me: Account;
+  boards: BoardEntry[];
+  claim: ClaimResult;
+  "auth/sign-in/social": { url: string };
+  "auth/sign-out": unknown;
+};
+export type RoomResults<Element> = {
+  join: Success;
+  renew: Success;
+  check: Success;
+  access: Success;
+  timer: Success;
+  end: Success;
+  snapshot: Success;
+  member: { member: boolean };
+  delete: { ok: true; pending: boolean };
+  people: { people: Person[]; shots: Snapshot[] };
+  invite: { code: string; id: string; name: string };
+  download: Element[];
+};

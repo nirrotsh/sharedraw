@@ -1,3 +1,4 @@
+import type { Account, Success } from "../src/contracts";
 import {
   listBoards,
   createBoard,
@@ -109,7 +110,7 @@ async function route(
     return Response.json({
       google: googleEnabled(env),
       user: user ? { name } : null,
-    });
+    } satisfies Account);
   if (!guest && (!user || !session)) return failure("Sign in first.", 401);
   if (user && session) {
     const actor = {
@@ -185,7 +186,7 @@ async function route(
       );
       return result.error
         ? failure(result.error, 403)
-        : Response.json({ ok: true });
+        : Response.json({ ok: true } satisfies Success);
     }
     if (!["live", "renew", "check"].includes(action))
       return failure("Owner access required.", 403);
@@ -198,7 +199,7 @@ async function route(
     const result = await room.redeem(body.code, name, user.id, board.owner);
     return result.error
       ? failure(result.error, 403)
-      : Response.json({ ok: true });
+      : Response.json({ ok: true } satisfies Success);
   }
   if (action === "delete") {
     if (!owner) return failure("Owner access required.", 403);
