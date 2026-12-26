@@ -81,7 +81,11 @@ export class Room extends DurableObject<Env> {
       .toArray()[0];
     return row && JSON.parse(row.value);
   }
+  // Only synchronous WebSocket handlers reuse this snapshot. HTTP and alarms
+  // always read fresh state. Invalidate before writing, including failed saves.
+  private frameState?: State;
   private save(s: State) {
+    this.frameState = undefined;
     this.sql.exec("INSERT OR REPLACE INTO meta VALUES(1,?)", JSON.stringify(s));
   }
   private cache?: Scene;
@@ -496,7 +500,7 @@ export class Room extends DurableObject<Env> {
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const now = Date.now(),
       c = attachment(ws),
-      s = this.state();
+      s = (this.frameState ??= this.state());
     if (!s || s.board.expires <= now) return ws.close(4003, "Expired");
     if (c.until <= now)
       return closeLease(ws, (c.guestUntil ?? Infinity) <= now);
@@ -550,6 +554,7 @@ export class Room extends DurableObject<Env> {
     const { changed, conflicts } = result;
     if (changed.length) {
       this.modified(s);
+      this.frameState = s;
       this.broadcast({ type: "patch", elements: changed }, ws);
     }
     this.send(
@@ -616,6 +621,7 @@ export class Room extends DurableObject<Env> {
           }
         });
     } else {
+      this.frameState = undefined;
       this.cache = undefined;
       this.initialized = false;
     }
