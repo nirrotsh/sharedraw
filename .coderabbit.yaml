@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+enable_free_tier: true
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!dist/**"
+    - "!package-lock.json"
+    - "!test-results/**"
+    - "!.wrangler/**"
+  path_instructions:
+    - path: "worker/**"
+      instructions: >-
+        Cloudflare Workers + Durable Objects backend using D1 SQLite, Better Auth,
+        and Zod. Pay attention to auth/access control, Durable Object concurrency
+        and SQLite efficiency, WebSocket message validation, and error handling.
+    - path: "src/**"
+      instructions: >-
+        React 19 + TypeScript + Excalidraw client with real-time WebSocket room
+        sync. Watch for React hook dependency bugs, unnecessary re-renders or
+        scene copies on hot drawing paths, and client/server state desync.
+    - path: "migrations/**"
+      instructions: >-
+        Cloudflare D1 SQLite migrations. Verify backwards compatibility,
+        appropriate indexes, and non-destructive schema changes.
+    - path: "tests/**"
+      instructions: >-
+        Node test runner unit/worker suites and Playwright E2E/startup tests.
+        Ensure tests are deterministic, clean up state, and avoid flaky timing
+        assumptions.
+
+chat:
+  auto_reply: true
