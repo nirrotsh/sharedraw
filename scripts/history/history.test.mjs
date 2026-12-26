@@ -49,6 +49,16 @@ test("time budgets require confirmation and reject transient spikes", () => {
   }
 });
 
+test("CPU-only retries keep the original sync measurement", () => {
+  const [row] = compare(
+    [{ "sync / click": 42 }, {}, {}],
+    { fixed: { "sync / click": 40 } },
+    [{}, {}, {}],
+  );
+  assert.equal(row.value, 42);
+  assert.equal(row.paired, null);
+});
+
 test("sync latency uses 20 valid samples and nearest-rank p95", () => {
   const samples = Array.from({ length: 20 }, (_, i) => 20 - i);
   assert.deepEqual(syncLatency(samples), { median: 10.5, p95: 19 });

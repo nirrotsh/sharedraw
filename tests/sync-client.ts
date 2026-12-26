@@ -2,7 +2,7 @@ import { chromium, expect, test as base, type Page } from "@playwright/test";
 import { signIn } from "./sign-in";
 
 export const test = base.extend<{ receiver: Page }>({
-  receiver: async ({ page }, use) => {
+  receiver: async ({ page, channel }, use) => {
     await page.goto("/");
     await signIn(page, {
       name: "Owner",
@@ -12,7 +12,7 @@ export const test = base.extend<{ receiver: Page }>({
     await page.getByText("Use example").click();
     await page.getByText("Create board").click();
     await expect(page.locator(".status")).toHaveText("Live");
-    const second = await chromium.launch();
+    const second = await chromium.launch({ channel });
     try {
       const receiver = await second.newPage({
         storageState: await page.context().storageState(),
@@ -32,6 +32,7 @@ export const test = base.extend<{ receiver: Page }>({
 export async function painted(
   page: Page,
   shape: "empty" | "Database" | "Queue",
+  polling: "raf" | number = "raf",
 ) {
   const color = {
     empty: [255, 255, 255],
@@ -45,15 +46,15 @@ export async function painted(
       );
       if (!canvas?.width) return 0;
       const context = canvas.getContext("2d")!;
-      const x = canvas.width / 2 - 215,
-        y = canvas.height / 2 + 25;
+      const x = Math.round(canvas.width / 2 - 215 * devicePixelRatio),
+        y = Math.round(canvas.height / 2 + 25 * devicePixelRatio);
       const pixel = context.getImageData(x, y, 1, 1).data;
       return rgb.every((c, i) => pixel[i] === c) && pixel[3] === 255
         ? performance.timeOrigin + performance.now()
         : 0;
     },
     color,
-    { timeout: 5000, polling: "raf" },
+    { timeout: 5000, polling },
   );
   return result.jsonValue();
 }

@@ -2,9 +2,8 @@
 
 ## Unreleased
 
-- Combine remote drawing and cursor updates into one render per frame.
-- Check tab recovery and track click-to-remote-canvas latency across two browsers.
-
+- Render isolated edits immediately and batch bursts of drawing and cursor updates.
+- Check recovery from paused rendering and track click-to-remote-canvas latency across two browsers.
 - Report bundle sizes and contributors by loading stage.
 - Show the current version and link to GitHub in the top bar.
 - Archive main performance results and compare PRs with historical baselines.

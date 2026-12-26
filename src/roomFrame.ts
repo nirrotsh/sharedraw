@@ -1,4 +1,4 @@
-// Only rendering waits for a frame. Protocol state and acknowledgements stay synchronous.
+// Render isolated edits immediately. While a frame is pending, merge further updates.
 export function roomFrame(
   render: (scene: boolean, cursors: boolean) => void,
   clock: Pick<
@@ -21,6 +21,11 @@ export function roomFrame(
     if (draw || pointers) render(draw, pointers);
   }
   function schedule(change: "scene" | "cursors") {
+    if (id === undefined && change === "scene") {
+      id = clock.requestAnimationFrame(flush);
+      render(true, false);
+      return;
+    }
     if (change === "scene") scene = true;
     else cursors = true;
     id ??= clock.requestAnimationFrame(flush);

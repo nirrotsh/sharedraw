@@ -1,25 +1,47 @@
 import { expect } from "@playwright/test";
 import { painted, test } from "./sync-client";
 
-test("a frozen board displays the latest edit on resume", async ({
+test("paused rendering catches up to the latest edit on resume", async ({
   page,
   receiver,
 }) => {
-  const session = await receiver.context().newCDPSession(receiver);
-  await session.send("Page.setWebLifecycleState", { state: "frozen" });
+  const socket = receiver.waitForEvent("websocket");
+  await receiver.reload();
+  const peer = await socket;
+  await expect(receiver.locator(".status")).toHaveText("Live");
+  await painted(receiver, "empty");
+  const resume = await receiver.evaluateHandle(() => {
+    const original = window.requestAnimationFrame;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    window.requestAnimationFrame = (callback) =>
+      original((time) => {
+        void gate.then(() => callback(time));
+      });
+    return () => {
+      window.requestAnimationFrame = original;
+      release();
+    };
+  });
   try {
-    await page.getByText("Database", { exact: true }).click();
-    await painted(page, "Database");
-    await expect(page.locator(".status")).toHaveText("Live");
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await painted(page, "empty");
-    await expect(page.locator(".status")).toHaveText("Live");
-    await page.getByText("Queue", { exact: true }).click();
-    await painted(page, "Queue");
-    await expect(page.locator(".status")).toHaveText("Live");
+    for (const button of [
+      page.getByText("Database", { exact: true }),
+      page.getByRole("button", { name: "Undo", exact: true }),
+      page.getByText("Queue", { exact: true }),
+    ]) {
+      const patch = peer.waitForEvent("framereceived", {
+        predicate: ({ payload }) =>
+          JSON.parse(String(payload)).type === "patch",
+        timeout: 5000,
+      });
+      await button.click();
+      await patch;
+    }
+    await painted(receiver, "Database", 10);
   } finally {
-    await session.send("Page.setWebLifecycleState", { state: "active" });
+    await resume.evaluate((release) => release());
   }
-  await receiver.bringToFront();
   await painted(receiver, "Queue");
 });
