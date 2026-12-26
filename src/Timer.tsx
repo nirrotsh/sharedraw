@@ -12,9 +12,11 @@ export function Timer({
 }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
+    if (!brief.started || brief.closed) return;
+    setNow(Date.now());
     const i = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(i);
-  }, []);
+  }, [brief.started, brief.closed]);
   const seconds = Math.floor(
     (brief.elapsed + Math.max(0, brief.started ? now - brief.started : 0)) /
       1000,

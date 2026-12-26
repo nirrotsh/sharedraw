@@ -17,7 +17,7 @@ export function Dialog({
     <dialog ref={ref} onCancel={close}>
       <div className="row">
         <h2 className="grow">{title}</h2>
-        <button aria-label="Close" onClick={close}>
+        <button type="button" aria-label="Close" onClick={close}>
           <X />
         </button>
       </div>

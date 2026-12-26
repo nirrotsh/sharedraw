@@ -1,5 +1,3 @@
-import { Dialog } from "./Dialog";
-import { Timer } from "./Timer";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   CaptureUpdateAction,
@@ -26,6 +24,8 @@ import {
   ChevronLeft,
   FileText,
 } from "lucide-react";
+import { Dialog } from "./Dialog";
+import { Timer } from "./Timer";
 import { boardApi, boardId, guestId } from "./api";
 import { useRoom } from "./useRoom";
 import { participantLabel, type Person, type Snapshot } from "./shared";

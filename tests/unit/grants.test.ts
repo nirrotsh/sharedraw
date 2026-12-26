@@ -21,3 +21,24 @@ test("pending account invitations do not reserve a name until claimed", () => {
     "Alex (2)",
   );
 });
+test("permanent and redeemed grants reserve numbered names until expiry", () => {
+  const permanent: Grant = { id: "1", user: "one", name: "Alex", role: "host" };
+  const guest: Grant = {
+    id: "2",
+    user: "two",
+    name: "Alex (2)",
+    role: "viewer",
+    expires: 100,
+    guestHours: 1,
+  };
+  assert.ok(active(permanent, 101));
+  assert.ok(active(guest, 99));
+  assert.equal(availableName([permanent, guest], "Alex", 99), "Alex (3)");
+  assert.equal(availableName([permanent, guest], "Alex", 100), "Alex (2)");
+});
+test("numbered names never split an emoji at the truncation boundary", () => {
+  const prefix = "a".repeat(34);
+  const name = prefix + "😀xyz";
+  const grant: Grant = { id: "1", user: "one", role: "editor", name };
+  assert.equal(availableName([grant], name, 0), prefix + " (2)");
+});
