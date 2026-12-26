@@ -6,6 +6,7 @@ import {
   scheduleEarlier,
 } from "./expiry";
 import { PATCH_LIMIT, patchBytes } from "../src/sync";
+import { validHostInput, validCoordinate, renewalInput } from "./validation";
 import { Scene } from "./scene";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
@@ -298,6 +299,8 @@ export class Room extends DurableObject<Env> {
     if (!me) return failure("You no longer have access.", 403);
     if (action === "live") return this.openRoom(s, actor, me, now);
     if (action === "renew") {
+      if (!renewalInput.safeParse(body).success)
+        return failure("Invalid connection identifier.");
       const socket = this.ctx.getWebSockets().find((ws) => {
         const c = attachment(ws);
         return (
@@ -329,6 +332,7 @@ export class Room extends DurableObject<Env> {
       return this.publishBrief(s);
     }
     if (me.role !== "host") return failure("Owner access required.", 403);
+    if (!validHostInput(action, body)) return failure("Invalid room request.");
     switch (action) {
       case "people":
         return this.directory(grants, now);
@@ -528,8 +532,8 @@ export class Room extends DurableObject<Env> {
     }
     if (
       msg?.type === "pointer" &&
-      Number.isFinite(msg.x) &&
-      Number.isFinite(msg.y)
+      validCoordinate(msg.x) &&
+      validCoordinate(msg.y)
     ) {
       this.broadcast(
         { type: "pointer", id: c.peer.id, x: msg.x, y: msg.y },

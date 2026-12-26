@@ -384,6 +384,23 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.equal((await boards(await google("Nir")))[0].id, id);
   const path = "boards/" + id + "/";
   await t.test(
+    "malformed inputs cannot create, mutate or delete boards",
+    async () => {
+      for (const [route, body] of [
+        ["boards", { title: ["bad"] }],
+        [path + "member", { lookupOnly: "false" }],
+        [path + "invite", { role: "editor", guest: "false" }],
+        [path + "renew", { peer: [] }],
+        [path + "delete", { id: "another" }],
+      ])
+        assert.equal((await post(route, body, owner)).status, 400, route);
+      assert.deepEqual(
+        (await boards(owner)).map((b) => b.id),
+        [id],
+      );
+    },
+  );
+  await t.test(
     "timestamp retry records the latest accepted drawing",
     async () => {
       const rectangle = {
