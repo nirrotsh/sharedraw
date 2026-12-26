@@ -16,6 +16,7 @@ import {
   type Peer,
 } from "./shared";
 import { ApiError, boardId, boardApi, guestQuery } from "./api";
+import { roomFrame } from "./roomFrame";
 import { SceneSync } from "./sync";
 type Info = { board: Board; brief: Brief; peer: Peer };
 export function useRoom(editor: ExcalidrawImperativeAPI | null) {
@@ -43,12 +44,14 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
       pongDeadline = 0,
       lastPointer = 0,
       first = true;
-    function update() {
+    function update(scene = true, pointers = false) {
       editor!.updateScene({
-        elements: sync.elements,
+        ...(scene ? { elements: sync.elements } : {}),
+        ...(pointers ? { collaborators: new Map(cursors) } : {}),
         captureUpdate: CaptureUpdateAction.NEVER,
       });
     }
+    const frame = roomFrame(update);
     function report() {
       if (active) setStatus(sync.saving ? "Saving…" : "Live");
     }
@@ -67,6 +70,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
     function disconnect(code: number) {
       stopTimers();
       active = false;
+      if (!disposed) frame.flush();
       socket.onmessage = socket.onclose = null;
       if (socket.readyState < 2)
         socket.close(code >= 3000 && code <= 4999 ? code : 4001);
@@ -170,6 +174,8 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
         if (disposed) return;
         const msg: RoomEvent<Shape> = JSON.parse(event.data);
         if (msg.type === "init") {
+          frame.cancel();
+          cursors.clear();
           clearTimeout(deadline);
           self = msg.peer.id;
           editable = msg.peer.role !== "viewer";
@@ -178,7 +184,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
           sync.initialize(restoreElements(msg.elements, null), editable);
           if (!sync.saving && reconciling) attempts = 0;
           ping();
-          update();
+          update(true, true);
           if (first && msg.elements.length)
             editor!.scrollToContent(undefined, { fitToContent: true });
           first = false;
@@ -186,7 +192,8 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
           report();
           flush();
         } else if (msg.type === "patch" || msg.type === "ack") {
-          if (sync.receive(msg.elements, msg.type === "ack")) update();
+          if (sync.receive(msg.elements, msg.type === "ack"))
+            frame.schedule("scene");
           if (msg.type === "ack") {
             attempts = 0;
             clearTimeout(deadline);
@@ -209,13 +216,13 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
                 ...cursors.get(peer.id as SocketId),
                 username: participantLabel(peer.name, peer.guest),
               });
-          editor!.updateScene({ collaborators: new Map(cursors) });
+          frame.schedule("cursors");
         } else if (msg.type === "pointer") {
           cursors.set(msg.id as SocketId, {
             ...cursors.get(msg.id as SocketId),
             pointer: { x: msg.x, y: msg.y, tool: "pointer" },
           });
-          editor!.updateScene({ collaborators: new Map(cursors) });
+          frame.schedule("cursors");
         }
       };
       socket.onclose = (event) => disconnect(event.code);
@@ -231,6 +238,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
     window.addEventListener("beforeunload", protect);
     return () => {
       disposed = true;
+      frame.cancel();
       clearInterval(interval);
       clearInterval(renewal);
       clearTimeout(timer);
