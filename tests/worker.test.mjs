@@ -15,18 +15,19 @@ export class LocalRoom extends Room {
    await this.initialize({id:"frames",title:"Frames",created:now,expires:now+60000},{id:"old",name:"Old"},"",[])
    const guest={id:"invite",user:"guest",name:"Guest",role:"editor",guestHours:1,expires:now+30000}
    this.ctx.storage.sql.exec("UPDATE meta SET value=json_insert(value,'$.grants[#]',json(?))",JSON.stringify(guest))
-   const pointer=(user,role="host",until=now+120000)=>{
+   const pointer=(user,role="host",until=now+120000,x=1)=>{
      let closed=0
      const socket={
        deserializeAttachment:()=>({user,until,peer:{id:"peer",role}}),
        close(code){closed=code}
      }
-     const {reads}=this.measureFrames(socket,{type:"pointer",x:1,y:2},1)
+     const {reads}=this.measureFrames(socket,{type:"pointer",x,y:2},1)
      return {closed,reads}
    }
    const first=pointer("old")
    const warm=pointer("old")
    const expired=pointer("old","host",0).closed
+   const farEditor=pointer("guest","editor",undefined,1e8).closed
    const editor=pointer("guest","editor").closed
    // Advance time only during synchronous frames, keeping the socket lease valid.
    const clock=Date.now
@@ -45,6 +46,7 @@ export class LocalRoom extends Room {
    }
    await post("access",{id:guest.id,role:"viewer"})
    const demoted=pointer("guest","editor").closed
+   const farViewer=pointer("guest","viewer",undefined,-1e8).closed
    const viewer=pointer("guest","viewer").closed
    await post("end",{})
    const ended=pointer("guest","viewer").closed
@@ -53,7 +55,7 @@ export class LocalRoom extends Room {
    const revoked=pointer("old").closed,accepted=pointer("new").closed
    await this.erase()
    const erased=pointer("new").closed
-   return {first,warm,expired,editor,grantExpired,boardExpired,demoted,viewer,ended,revoked,accepted,erased}
+   return {first,warm,expired,editor,farEditor,farViewer,grantExpired,boardExpired,demoted,viewer,ended,revoked,accepted,erased}
  }
  async claim(owner,name){
    if(this.ctx.storage.kv.get("unavailable")) throw Error("simulated room outage")
@@ -254,6 +256,8 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
         first: { closed: 0, reads: 1 },
         warm: { closed: 0, reads: 0 },
         editor: 0,
+        farEditor: 0,
+        farViewer: 0,
         grantExpired: 4003,
         boardExpired: 4003,
         demoted: 4003,

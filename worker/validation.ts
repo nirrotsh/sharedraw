@@ -1,30 +1,39 @@
 import { z } from "zod";
 
 export const boardInput = z.strictObject({
-  title: z.string().trim().min(1).max(90),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(90)
+    .regex(/^[^\p{Cc}]+$/u),
   prompt: z.string().max(2000).optional(),
   tasks: z.string().max(1500).optional(),
   temporary: z.boolean().optional(),
 });
+export type BoardInput = z.infer<typeof boardInput>;
 const role = z.enum(["viewer", "editor"]);
-const id = z.string().min(1).max(100);
+const id = z.string().regex(/^[\w-]{1,100}$/);
 const empty = z.strictObject({});
-const invite = z.strictObject({
-  role,
-  guest: z.boolean().optional(),
-  name: z.string().max(40).optional(),
-  // Existing clients send the HTML number input as a decimal string.
-  hours: z
-    .union([
-      z.number(),
-      z
-        .string()
-        .regex(/^[0-9]{1,2}$/)
-        .transform(Number),
-    ])
-    .pipe(z.int().min(1).max(24))
-    .optional(),
-});
+const invite = z.union([
+  z.strictObject({ role, guest: z.literal(false).optional() }),
+  z.strictObject({
+    role,
+    guest: z.literal(true),
+    name: z.string().trim().normalize().min(1).max(40),
+    // Existing clients send the HTML number input as a decimal string.
+    hours: z
+      .union([
+        z.number(),
+        z
+          .string()
+          .regex(/^[0-9]{1,2}$/)
+          .transform(Number),
+      ])
+      .pipe(z.int().min(1).max(24))
+      .optional(),
+  }),
+]);
 const access = z.strictObject({
   id,
   role: z.enum(["viewer", "editor", "remove"]),
@@ -34,21 +43,21 @@ export const memberInput = z.strictObject({
   lookupOnly: z.boolean().optional(),
 });
 export const renewalInput = z.strictObject({ peer: id });
-export function validHostInput(action: string, body: unknown) {
+export function parseHostInput(action: string, body: unknown) {
   switch (action) {
     case "invite":
-      return invite.safeParse(body).success;
+      return invite.safeParse(body).data;
     case "access":
-      return access.safeParse(body).success;
+      return access.safeParse(body).data;
     case "download":
-      return download.safeParse(body).success;
+      return download.safeParse(body).data;
     case "timer":
     case "end":
     case "snapshot":
     case "people":
-      return empty.safeParse(body).success;
+      return empty.safeParse(body).data;
     default:
-      return false;
+      return undefined;
   }
 }
 

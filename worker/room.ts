@@ -6,7 +6,7 @@ import {
   scheduleEarlier,
 } from "./expiry";
 import { PATCH_LIMIT, patchBytes } from "../src/sync";
-import { validHostInput, validCoordinate, renewalInput } from "./validation";
+import { parseHostInput, validCoordinate, renewalInput } from "./validation";
 import { Scene } from "./scene";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
@@ -299,13 +299,13 @@ export class Room extends DurableObject<Env> {
     if (!me) return failure("You no longer have access.", 403);
     if (action === "live") return this.openRoom(s, actor, me, now);
     if (action === "renew") {
-      if (!renewalInput.safeParse(body).success)
-        return failure("Invalid connection identifier.");
+      const renewal = renewalInput.safeParse(body);
+      if (!renewal.success) return failure("Invalid connection identifier.");
       const socket = this.ctx.getWebSockets().find((ws) => {
         const c = attachment(ws);
         return (
           c.user === actor.id &&
-          c.peer.id === body.peer &&
+          c.peer.id === renewal.data.peer &&
           c.peer.role === me.role &&
           c.until > now &&
           ws.readyState === 1
@@ -332,16 +332,17 @@ export class Room extends DurableObject<Env> {
       return this.publishBrief(s);
     }
     if (me.role !== "host") return failure("Owner access required.", 403);
-    if (!validHostInput(action, body)) return failure("Invalid room request.");
+    const input = parseHostInput(action, body);
+    if (!input) return failure("Invalid room request.");
     switch (action) {
       case "people":
         return this.directory(grants, now);
       case "invite":
       case "access":
-        return this.manageAccess(s, me, action, body, now, digest, secret);
+        return this.manageAccess(s, me, action, input, now, digest, secret);
       case "snapshot":
       case "download":
-        return this.snapshot(action, body);
+        return this.snapshot(action, input);
       case "end":
         s.grants = [me];
         brief.closed = true;
@@ -530,11 +531,9 @@ export class Room extends DurableObject<Env> {
     } catch {
       return ws.close(4008, "Invalid JSON");
     }
-    if (
-      msg?.type === "pointer" &&
-      validCoordinate(msg.x) &&
-      validCoordinate(msg.y)
-    ) {
+    if (msg?.type === "pointer") {
+      // Presence is transient. A bad cursor must not end a valid drawing session.
+      if (!validCoordinate(msg.x) || !validCoordinate(msg.y)) return;
       this.broadcast(
         { type: "pointer", id: c.peer.id, x: msg.x, y: msg.y },
         ws,
