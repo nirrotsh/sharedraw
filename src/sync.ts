@@ -19,10 +19,28 @@ export function byIndex(a: Order, b: Order) {
   return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
 }
 
+// Excalidraw mutates the objects it receives. Copy the mostly scalar
+// element once and deep-copy mutable fields such as points and bindings.
+function editorCopy<T extends Order>(element: T): T {
+  const copy = { ...element };
+  const fields: Record<string, unknown> = copy;
+  for (const key in fields) {
+    const field = fields[key];
+    if (field !== null && typeof field === "object") {
+      fields[key] =
+        Array.isArray(field) && !field.length
+          ? field.slice()
+          : structuredClone(field);
+    }
+  }
+  return copy;
+}
+
 // Acknowledgements arrive in order over one WebSocket. Keep the exact edits
 // from each outstanding batch so reconnect can retry only unconfirmed work.
 export class SceneSync<T extends Version & Order = OrderedExcalidrawElement> {
   private scene = new Map<string, T>();
+  private orderedIds?: string[];
   private queued = new Map<string, T>();
   private sent: T[][] = [];
   get awaitingAck() {
@@ -32,13 +50,19 @@ export class SceneSync<T extends Version & Order = OrderedExcalidrawElement> {
     return this.queued.size > 0 || this.sent.length > 0;
   }
   get elements() {
-    return structuredClone([...this.scene.values()].sort(byIndex));
+    this.orderedIds ??= [...this.scene.values()].sort(byIndex).map((e) => e.id);
+    return this.orderedIds.map((id) => editorCopy(this.scene.get(id)!));
+  }
+  private replace(element: T) {
+    if (this.scene.get(element.id)?.index !== element.index)
+      this.orderedIds = undefined;
+    this.scene.set(element.id, element);
   }
   local(e: T) {
     if (!newer(e, this.scene.get(e.id))) return;
     // Excalidraw can mutate elements in place during gestures.
     const copy = structuredClone(e);
-    this.scene.set(e.id, copy);
+    this.replace(copy);
     this.queued.set(e.id, copy);
   }
   receive(elements: readonly T[], ack = false) {
@@ -46,7 +70,7 @@ export class SceneSync<T extends Version & Order = OrderedExcalidrawElement> {
     let changed = false;
     for (const e of elements) {
       if (!newer(e, this.scene.get(e.id))) continue;
-      this.scene.set(e.id, e);
+      this.replace(e);
       this.queued.delete(e.id);
       changed = true;
     }
@@ -56,6 +80,7 @@ export class SceneSync<T extends Version & Order = OrderedExcalidrawElement> {
     const retry = editable
       ? [...this.sent.flat(), ...this.queued.values()]
       : [];
+    this.orderedIds = undefined;
     this.scene = new Map(elements.map((e) => [e.id, e]));
     this.sent = [];
     this.queued.clear();
