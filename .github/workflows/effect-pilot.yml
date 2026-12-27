@@ -1,0 +1,25 @@
+name: Effect deletion experiment
+on:
+  pull_request:
+    paths:
+      - "experiments/effect/**"
+      - ".github/workflows/effect-pilot.yml"
+      - "worker/lifecycle.ts"
+      - "worker/boards.ts"
+permissions:
+  contents: read
+jobs:
+  compare-deletion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci --prefix experiments/effect
+      - run: npm test --prefix experiments/effect
+      - run: npm run bench --prefix experiments/effect
