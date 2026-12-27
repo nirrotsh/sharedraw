@@ -365,7 +365,9 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       try {
         const failed = await post("boards", { title: "Interrupted" }, owner);
         assert.equal(failed.status, 503);
-        assert.match((await failed.json()).error, /Refresh your boards/);
+        const error = await failed.json();
+        assert.equal(error.code, "creationUnconfirmed");
+        assert.match(error.error, /Refresh your boards/);
         assert.deepEqual(await boards(owner), []);
       } finally {
         await db.exec("DROP TRIGGER fail_creation");
@@ -545,6 +547,24 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   ).json();
   assert.equal((await post(path + "join", second, editor)).status, 200);
   assert.equal((await boards(editor)).length, 1);
+  await t.test(
+    "failed deletion transition leaves the active board intact",
+    async () => {
+      await db.exec(
+        "CREATE TRIGGER fail_start_delete BEFORE UPDATE OF lifecycle ON boards WHEN NEW.lifecycle='deleting' BEGIN SELECT RAISE(ABORT, 'private storage details'); END;",
+      );
+      try {
+        const response = await post(path + "delete", {}, owner);
+        assert.equal(response.status, 503);
+        const result = await response.json();
+        assert.equal(result.code, "deletionUnconfirmed");
+        assert.doesNotMatch(result.error, /private storage/);
+        assert.equal((await post(path + "member", {}, owner)).status, 200);
+      } finally {
+        await db.exec("DROP TRIGGER fail_start_delete");
+      }
+    },
+  );
   // A D1 failure after erasing the room must not leave a permanent board.
   await db.exec(
     "CREATE TRIGGER fail_delete BEFORE DELETE ON boards BEGIN SELECT RAISE(ABORT, 'outage'); END;",
@@ -854,6 +874,16 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   await db.exec(
     "CREATE TRIGGER fail_claim BEFORE UPDATE OF lifecycle ON boards WHEN NEW.lifecycle='active' BEGIN SELECT RAISE(ABORT, 'outage'); END;",
   );
+  await db.exec(
+    "CREATE TRIGGER fail_reservation BEFORE UPDATE OF lifecycle ON boards WHEN NEW.lifecycle='claiming' BEGIN SELECT RAISE(ABORT, 'outage'); END;",
+  );
+  try {
+    const failed = await post("claim", { key: hostKey }, owner);
+    assert.equal(failed.status, 503);
+    assert.equal((await failed.json()).code, "claimUnconfirmed");
+  } finally {
+    await db.exec("DROP TRIGGER fail_reservation");
+  }
   const claim = await post("claim", { key: hostKey }, owner);
   assert.equal(claim.status, 202);
   assert.deepEqual(await claim.json(), {
