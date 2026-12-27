@@ -22,7 +22,10 @@ npm run bench --prefix experiments/effect
 Tests run both implementations through a room failure, a directory failure
 and successful replay. The pilot also demonstrates an opt-in timeout and one
 bounded retry. Timing out a Promise does not guarantee cancellation of an
-in-flight storage operation. Retrying the whole workflow can repeat erasure.
+in-flight storage operation. The test completes the erase after timeout and
+checks that directory removal never starts. Combining timeout and retry can
+start overlapping erasures, so keep those policies separate. Tests cover
+synchronous throws and exhaustion of the retry at either step.
 Production relies on the scheduled sweep and idempotent storage operations.
 Neither experimental policy is enabled by the adapter.
 
@@ -30,17 +33,20 @@ Neither experimental policy is enabled by the adapter.
 
 One run on Node 24.22.1, macOS x64, Effect 4.2.2 and esbuild 0.28.2.
 
-| Implementation | Minified Worker bytes | Gzip bytes | Wall µs/op | CPU µs/op |
-| -------------- | --------------------: | ---------: | ---------: | --------: |
-| Promise        |             1,155,496 |    285,980 |       0.44 |      0.63 |
-| Effect         |             1,189,221 |    297,908 |       3.60 |      4.81 |
+| Implementation | Minified Worker bytes | Gzip bytes |       Wall µs/op |        CPU µs/op |
+| -------------- | --------------------: | ---------: | ---------------: | ---------------: |
+| Promise        |             1,155,642 |    286,057 | 0.33 (0.31–0.43) | 0.35 (0.31–0.48) |
+| Effect         |             1,189,367 |    297,986 | 3.09 (2.92–4.24) | 3.83 (3.53–5.22) |
 
-The pilot added 11,928 compressed bytes in this build. The benchmark substitutes
+The pilot added 11,929 compressed bytes in this build. The benchmark substitutes
 the deletion adapter in memory and checks that only the pilot imports Effect.
 Both builds use the same esbuild flags. Wrangler may produce different sizes.
 
-Timings are medians of 11 alternating batches of 3,000 successful calls after
-1,000 warmups per adapter. In-memory async operations isolate orchestration
+Timings are medians (min–max) of 11 alternating batches of 100,000 successful calls after
+10,000 warmups per adapter. In-memory async operations isolate orchestration
 overhead. Process CPU includes runtime and GC work. No Cloudflare traffic,
 D1 writes, Durable Object calls or production latency measurements are involved.
-These timings are descriptive and do not gate CI.
+The ratio varies by machine. This excludes failure paths, module startup and
+execution inside workerd. These timings are descriptive and do not gate CI.
+The workflow runs for experiment changes or manual dispatch. Rerun it after
+Worker or dependency changes before using the figures for a new decision.

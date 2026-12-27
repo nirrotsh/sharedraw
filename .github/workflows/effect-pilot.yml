@@ -1,11 +1,10 @@
 name: Effect deletion experiment
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - "experiments/effect/**"
       - ".github/workflows/effect-pilot.yml"
-      - "worker/lifecycle.ts"
-      - "worker/boards.ts"
 permissions:
   contents: read
 jobs:
@@ -21,5 +20,6 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm ci --prefix experiments/effect
+      - run: npx prettier --check experiments/effect
       - run: npm test --prefix experiments/effect
       - run: npm run bench --prefix experiments/effect

@@ -9,7 +9,7 @@ function attempt(steps: DeletionSteps, step: keyof DeletionSteps) {
   });
 }
 
-// The scheduled sweep owns retries. Never start two room erasures concurrently.
+// The scheduled sweep owns retries. Do not retry a timeout while storage may still be running.
 export function deletion(steps: DeletionSteps) {
   return Effect.gen(function* () {
     yield* attempt(steps, "eraseRoom");

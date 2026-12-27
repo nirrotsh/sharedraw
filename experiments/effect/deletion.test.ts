@@ -43,9 +43,13 @@ for (const run of [completeDeletion, effectDeletion]) {
   }
 }
 test("a simulated timeout never advances to the directory step", async () => {
+  let release!: () => void;
+  const erase = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   let removed = false;
   const stalled = deletion({
-    eraseRoom: () => new Promise<void>(() => {}),
+    eraseRoom: () => erase,
     async removeRecord() {
       removed = true;
     },
@@ -57,6 +61,8 @@ test("a simulated timeout never advances to the directory step", async () => {
     }),
   );
   assert.equal(result, "TimeoutError");
+  release();
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(removed, false);
 });
 test("an optional single retry replays an idempotent workflow", async () => {
@@ -76,3 +82,41 @@ test("an optional single retry replays an idempotent workflow", async () => {
   );
   assert.equal(erases, 2);
 });
+
+for (const run of [completeDeletion, effectDeletion]) {
+  test(run.name + " handles synchronous room errors", async () => {
+    assert.deepEqual(
+      await run({
+        eraseRoom() {
+          throw Error("offline");
+        },
+        async removeRecord() {
+          assert.fail();
+        },
+      }),
+      { status: "pending", step: "eraseRoom" },
+    );
+  });
+}
+for (const step of ["eraseRoom", "removeRecord"] as const) {
+  test("one retry exhausts at " + step, async () => {
+    let attempts = 0;
+    const program = deletion({
+      async eraseRoom() {
+        attempts++;
+        if (step === "eraseRoom") throw Error("offline");
+      },
+      async removeRecord() {
+        throw Error("unavailable");
+      },
+    });
+    const result = await Effect.runPromise(
+      Effect.match(Effect.retry(program, { times: 1 }), {
+        onSuccess: () => assert.fail(),
+        onFailure: (e) => e,
+      }),
+    );
+    assert.equal(attempts, 2);
+    assert.deepEqual(result, { status: "pending", step });
+  });
+}

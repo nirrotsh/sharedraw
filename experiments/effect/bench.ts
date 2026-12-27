@@ -20,16 +20,22 @@ async function sample(run: typeof completeDeletion, n: number) {
   assert.equal(count, n);
   return { wallUs: (elapsed * 1000) / n, cpuUs: (cpu.user + cpu.system) / n };
 }
-const median = (a: number[]) =>
-  a.sort((a, b) => a - b)[Math.floor(a.length / 2)];
+function spread(values: number[]) {
+  const sorted = values.toSorted((a, b) => a - b);
+  return {
+    min: sorted[0],
+    median: sorted[Math.floor(sorted.length / 2)],
+    max: sorted.at(-1),
+  };
+}
 const implementations = [completeDeletion, effectDeletion];
 const rows = new Map(
   implementations.map((fn) => [fn, [] as Awaited<ReturnType<typeof sample>>[]]),
 );
-for (const fn of implementations) await sample(fn, 1000);
+for (const fn of implementations) await sample(fn, 10000);
 for (let i = 0; i < 11; i++) {
-  for (const fn of implementations.reverse())
-    rows.get(fn)!.push(await sample(fn, 3000));
+  for (const fn of i % 2 ? implementations.toReversed() : implementations)
+    rows.get(fn)!.push(await sample(fn, 100000));
 }
 for (const [fn, samples] of rows) {
   const pilot = fn === effectDeletion;
@@ -74,7 +80,7 @@ for (const [fn, samples] of rows) {
   console.log(fn.name, {
     bytes: js.length,
     gzip: gzipSync(js).length,
-    wallUs: median(samples.map((s) => s.wallUs)),
-    cpuUs: median(samples.map((s) => s.cpuUs)),
+    wallUs: spread(samples.map((s) => s.wallUs)),
+    cpuUs: spread(samples.map((s) => s.cpuUs)),
   });
 }
