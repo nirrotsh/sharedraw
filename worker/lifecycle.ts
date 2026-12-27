@@ -38,7 +38,7 @@ export const boardFailures = {
   ],
   claimUnconfirmed: [
     503,
-    "Could not confirm the transfer. Refresh your boards before retrying.",
+    "Could not confirm the transfer. Wait for the next recovery sweep (up to 15 minutes), then refresh your boards before retrying.",
   ],
   deletionUnconfirmed: [
     503,
