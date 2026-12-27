@@ -2,24 +2,32 @@
 
 ## Unreleased
 
-- Share typed board, account and room API contracts between the client and Worker.
+## 0.1.2 - 2026-12-27
 
-- Track room SQLite reads and writes and fill gaps in early main and drawing latency history.
+### Collaboration and performance
 
-- Render isolated edits immediately and batch bursts of drawing and cursor updates.
-- Check recovery from paused rendering and track click-to-remote-canvas latency across two browsers.
-- Report bundle sizes and contributors by loading stage.
-- Validate board and room inputs and bound incoming cursor coordinates.
-- Measure room SQLite statements for cursor bursts, drawing edits and duplicate patches.
-- Show the current version and link to GitHub in the top bar.
-- Separate WebSocket connection, lease and retry handling from React rendering.
-- Send pending drawing edits every 32 ms instead of 80 ms for faster collaboration.
-- Archive main performance results and compare PRs with historical baselines.
-- Cache drawing order and isolate mutable fields when copying elements.
-- Isolate browser, Worker and test type checks and extract shared dialogs, joining, timer and grant logic.
-- License ShareDraw under the MIT License.
-- Compare cold browser startup and JavaScript loaded before each screen is ready.
+- Send drawing edits every 32 ms instead of 80 ms. Render isolated edits immediately and batch bursts of drawing and cursor updates.
+- Restore the latest scene when rendering resumes. Cache drawing order and reduce copying while keeping editor changes isolated.
 - Reuse room metadata across WebSocket frames while checking access on every message.
+- Stop updating the interview timer while paused or closed.
+
+### Reliability and maintenance
+
+- Validate board and room requests and discard out-of-range cursor updates without disconnecting participants.
+- Separate WebSocket connection, lease and retry handling from React. Reject invalid handshakes and stop retries after disposal.
+- Share typed API contracts between the client and Worker. Check browser, Worker and test code in separate TypeScript projects.
+- Extract shared dialogs, board joining, the interview timer and room grant logic into focused modules.
+
+### Performance monitoring
+
+- Report bundle sizes and contributors by loading stage. Compare browser startup and click-to-remote-canvas latency across revisions.
+- Track room SQLite reads and writes for pointer bursts, drawing edits and replayed patches.
+- Archive performance results on main, backfill early measurements and compare pull requests with historical baselines.
+
+### Project information
+
+- Show the current version and GitHub link in the top bar.
+- License ShareDraw under the MIT License.
 
 ## 0.1.1 - 2026-12-25
 
