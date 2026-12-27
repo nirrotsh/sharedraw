@@ -1,4 +1,4 @@
-import { boardFailureCodes, type BoardFailureCode } from "./contracts";
+import { boardFailureCode, type BoardFailureCode } from "./contracts";
 import { boardIdPattern } from "./shared";
 import type {
   Created,
@@ -41,7 +41,7 @@ async function request<T>(path: string, body?: object): Promise<T> {
     throw new ApiError(
       res.status,
       error?.message || error?.error || "Request failed. Please try again.",
-      boardFailureCodes.find((code) => code === error?.code),
+      boardFailureCode(error?.code),
     );
   }
   return data as T;

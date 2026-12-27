@@ -1,4 +1,5 @@
 import type {
+  ApiFailure,
   BoardEntry,
   Created,
   ClaimResult,
@@ -11,14 +12,13 @@ import {
   completeDeletion,
   type ClaimOutcome,
 } from "./lifecycle";
-import type { ApiFailure } from "../src/contracts";
+import type { BoardInput } from "./validation";
+import type { Env } from "./index";
 
-function boardFailure(code: keyof typeof boardFailures) {
+export function boardFailure(code: keyof typeof boardFailures) {
   const [status, error] = boardFailures[code];
   return Response.json({ error, code } satisfies ApiFailure, { status });
 }
-import type { BoardInput } from "./validation";
-import type { Env } from "./index";
 
 const batchSize = 20;
 type Owner = { id: string; name: string; until: number };
@@ -156,13 +156,13 @@ async function finishClaim(
       .bind(id, owner, Date.now())
       .first<string>("lifecycle");
     if (state === "active") return { status: "claimed" };
-    return state === "claiming"
-      ? { status: "pending", step }
-      : { status: "unavailable", reason: "superseded" };
+    if (state !== "claiming")
+      return { status: "unavailable", reason: "superseded" };
   } catch {
-    console.warn("Board claim pending", step);
-    return { status: "pending", step };
+    // A failed RPC or directory write leaves a durable reservation.
   }
+  console.warn("Board claim pending", step);
+  return { status: "pending", step };
 }
 
 async function markDeleting(
