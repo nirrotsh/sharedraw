@@ -16,6 +16,7 @@
 - Send pending drawing edits every 32 ms instead of 80 ms for faster collaboration.
 - Archive main performance results and compare PRs with historical baselines.
 - Cache drawing order and isolate mutable fields when copying elements.
+- Isolate browser, Worker and test type checks and extract shared dialogs, joining, timer and grant logic.
 - License ShareDraw under the MIT License.
 - Compare cold browser startup and JavaScript loaded before each screen is ready.
 - Reuse room metadata across WebSocket frames while checking access on every message.

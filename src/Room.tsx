@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useState,
-  useRef,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   CaptureUpdateAction,
   convertToExcalidrawElements,
@@ -17,9 +11,6 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import {
   PanelRight,
   UserPlus,
-  Pause,
-  Play,
-  Clock3,
   X,
   Check,
   Copy,
@@ -33,43 +24,15 @@ import {
   ChevronLeft,
   FileText,
 } from "lucide-react";
+import { Dialog } from "./Dialog";
+import { Timer } from "./Timer";
 import { boardApi, boardId, guestId } from "./api";
 import type { RoomRequests, RoomResults } from "./contracts";
 import { useRoom } from "./useRoom";
-import {
-  participantLabel,
-  type Brief,
-  type Person,
-  type Snapshot,
-} from "./shared";
+import { participantLabel, type Person, type Snapshot } from "./shared";
 import { ProjectLink } from "./ProjectLink";
 import "./room.css";
 Object.assign(window, { EXCALIDRAW_ASSET_PATH: "/" });
-function Modal({
-  title,
-  children,
-  close,
-}: {
-  title: string;
-  children: ReactNode;
-  close: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog ref={ref} onCancel={close}>
-      <div className="row">
-        <h2 className="grow">{title}</h2>
-        <button aria-label="Close" onClick={close}>
-          <X />
-        </button>
-      </div>
-      {children}
-    </dialog>
-  );
-}
 function Share({ close }: { close: () => void }) {
   const [people, setPeople] = useState<Person[]>([]),
     [guest, setGuest] = useState(true),
@@ -124,7 +87,7 @@ function Share({ close }: { close: () => void }) {
     }
   }
   return (
-    <Modal title="Share board" close={close}>
+    <Dialog title="Share board" close={close}>
       <label>
         Invite as
         <select
@@ -281,39 +244,7 @@ function Share({ close }: { close: () => void }) {
       >
         End interview
       </button>
-    </Modal>
-  );
-}
-function Timer({
-  brief,
-  host,
-  toggle,
-}: {
-  brief: Brief;
-  host: boolean;
-  toggle: () => void;
-}) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const i = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(i);
-  }, []);
-  const seconds = Math.floor(
-    (brief.elapsed + Math.max(0, brief.started ? now - brief.started : 0)) /
-      1000,
-  );
-  return (
-    <button
-      className="timer"
-      title={brief.started ? "Pause timer" : "Start timer"}
-      disabled={!host || brief.closed}
-      onClick={toggle}
-    >
-      <Clock3 />
-      {String(Math.floor(seconds / 60)).padStart(2, "0")}:
-      {String(seconds % 60).padStart(2, "0")}
-      {host && !brief.closed && (brief.started ? <Pause /> : <Play />)}
-    </button>
+    </Dialog>
   );
 }
 const components = [
@@ -636,13 +567,13 @@ export default function Room() {
       </main>
       {share && <Share close={() => setShare(false)} />}
       {formats && (
-        <Modal title="Export drawing" close={() => setFormats(false)}>
+        <Dialog title="Export drawing" close={() => setFormats(false)}>
           <p>Download the current canvas.</p>
           <button className="primary" onClick={() => download("png")}>
             Save PNG
           </button>{" "}
           <button onClick={() => download("svg")}>Save SVG</button>
-        </Modal>
+        </Dialog>
       )}
     </div>
   );

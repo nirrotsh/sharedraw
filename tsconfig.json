@@ -1,15 +1,9 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["@cloudflare/workers-types", "vite/client", "node"],
-    "strict": true,
-    "jsx": "react-jsx",
-    "skipLibCheck": true,
-    "noEmit": true,
-    "allowImportingTsExtensions": true
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx"
   },
-  "include": ["worker", "src", "tests", "playwright.config.ts"]
+  "include": ["tests", "playwright.config.ts"]
 }
