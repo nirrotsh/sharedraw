@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SceneSync, PATCH_LIMIT, byIndex, newer } from "../../src/sync.ts";
+import {
+  SceneSync,
+  patchBudget,
+  PATCH_LIMIT,
+  byIndex,
+  newer,
+} from "../../src/sync.ts";
 const item = (id: string, version = 1, text = "") => ({
   id,
   index: "a0",
@@ -105,4 +111,30 @@ test("editor copies cannot mutate nested scene data or pending writes", () => {
   q.flush((raw) => assert.deepEqual(JSON.parse(raw).elements, [shape]));
   q.receive([{ ...shape, version: 3 }], true);
   assert.equal(q.elements[0].version, 3);
+});
+
+test("large gestures stay under the socket budget and deliver the latest positions", () => {
+  let now = 0,
+    bytes = 0;
+  const q = new SceneSync<ReturnType<typeof item>>(patchBudget(() => now));
+  const delivered = new Map<string, number>();
+  function flush() {
+    q.flush((data) => {
+      bytes += Buffer.byteLength(data);
+      for (const e of JSON.parse(data).elements) delivered.set(e.id, e.version);
+    });
+    while (q.awaitingAck) q.receive([], true);
+  }
+  for (let v = 1; v <= 32; v++) {
+    for (let i = 0; i < 500; i++) q.local(item(String(i), v, "x".repeat(430)));
+    flush();
+    now += 32;
+  }
+  assert.ok(bytes > 0 && bytes < 10 * PATCH_LIMIT);
+  assert.ok(q.saving);
+  now += 1000;
+  flush();
+  assert.equal(q.saving, false);
+  assert.equal(delivered.size, 500);
+  assert.deepEqual([...new Set(delivered.values())], [32]);
 });

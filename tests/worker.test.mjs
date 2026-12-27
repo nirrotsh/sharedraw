@@ -13,17 +13,20 @@ export class LocalRoom extends Room {
  async exerciseRetention(){
    const now=Date.now()
    await this.initialize({id:"retention",title:"Test",created:now,expires:Number.MAX_SAFE_INTEGER},{id:"host",name:"Host"},"",[])
-   const invite=await this.fetch(new Request("https://room/invite",{method:"POST",headers:{"X-Actor":JSON.stringify({id:"host"})},body:JSON.stringify({role:"viewer"})}))
+   const invite=await this.fetch(new Request("https://room/invite",{method:"POST",headers:{"X-Actor":JSON.stringify({id:"host"})},body:JSON.stringify({role:"viewer",guest:true,hours:1,name:"Guest"})}))
    if(!invite.ok)throw Error("Invite failed")
    const storage=this.ctx.storage
    const scheduled=await storage.getAlarm()
    const grants=()=>JSON.parse(storage.sql.exec("SELECT value FROM meta").one().value).grants
    const expected=grants()[1].expires
+   const {code,id}=await invite.json()
+   const result=await this.redeem(code,null,"guest","host",id)
+   const shortened=!result.error && grants()[1].expires<expected && await storage.getAlarm()===grants()[1].expires
    storage.sql.exec("UPDATE meta SET value=json_set(value,'$.grants[1].expires',0)")
-   storage.sql.exec("UPDATE meta SET value=json_insert(value,'$.grants[#]',json(?),'$.grants[#]',json(?))",JSON.stringify({id:"expired",user:"guest",role:"editor",guestHours:1,expires:0}),JSON.stringify({id:"later",role:"viewer",expires:now+60000}))
+   storage.sql.exec("UPDATE meta SET value=json_insert(value,'$.grants[#]',json(?),'$.grants[#]',json(?))",JSON.stringify({id:"expired",role:"editor",expires:0}),JSON.stringify({id:"later",role:"viewer",expires:now+60000}))
    await storage.deleteAlarm()
    await this.alarm()
-   return {scheduled:scheduled===expected,remaining:grants().map(g=>g.user||g.id),rescheduled:(await storage.getAlarm())===now+60000}
+   return {shortened,scheduled:scheduled===expected,remaining:grants().map(g=>g.user||g.id),rescheduled:(await storage.getAlarm())===now+60000}
  }
  async exerciseBudget(){
    const now=Date.now()
@@ -34,6 +37,8 @@ export class LocalRoom extends Room {
    const raw=JSON.stringify({type:"pointer",x:1,y:2,padding:"界".repeat(130000)})
    try{
      Date.now=()=>now
+     for(let i=0;i<10;i++)this.webSocketMessage(ws,raw)
+     Date.now=()=>now+1000
      for(let i=0;i<10;i++)this.webSocketMessage(ws,raw)
      const before=closed
      this.webSocketMessage(ws,raw)
@@ -304,7 +309,12 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     async () => {
       assert.deepEqual(
         await (await mf.dispatchFetch(origin + "/test-retention")).json(),
-        { scheduled: true, remaining: ["host", "later"], rescheduled: true },
+        {
+          shortened: true,
+          scheduled: true,
+          remaining: ["host", "later"],
+          rescheduled: true,
+        },
       );
     },
   );
@@ -436,6 +446,30 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     assert.equal(response.status, 429);
     assert.equal(response.headers.get("Retry-After"), "60");
     assert.equal((await get("boards", await google("Other"))).status, 200);
+    const board = "boards/" + crypto.randomUUID();
+    assert.equal(
+      (await post(board + "/renew", { peer: "p" }, limited)).status,
+      404,
+    );
+    assert.equal((await get(board + "/live", limited)).status, 426);
+  });
+  await t.test("rotating guest and board IDs share one IP budget", async () => {
+    for (let i = 0; i < 241; i++) {
+      const response = await mf.dispatchFetch(
+        origin +
+          "/api/boards/" +
+          crypto.randomUUID() +
+          "/people?guest=" +
+          crypto.randomUUID(),
+        { headers: { "CF-Connecting-IP": "192.0.2.90" } },
+      );
+      if (response.status === 429) {
+        assert.ok(i >= 120);
+        return;
+      }
+      assert.equal(response.status, 404);
+    }
+    assert.fail("guest budget never enforced");
   });
   const owner = await google("Nir");
   assert.equal((await (await get("me", owner)).json()).user.name, "Nir");

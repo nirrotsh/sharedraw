@@ -116,12 +116,15 @@ async function route(
     } satisfies Account);
   if (!guest && (!user || !session)) return failure("Sign in first.", 401);
   // A rotating board ID or guest link must not reset the caller's budget.
-  if (path === "/api/boards" || path.startsWith("/api/boards/")) {
+  // Dashboard traffic must not interrupt a handshake or an active lease.
+  if (
+    path === "/api/boards" ||
+    (path.startsWith("/api/boards/") && !/\/(live|renew)$/.test(path))
+  ) {
     const actor = guest
       ? "guest:" + (request.headers.get("CF-Connecting-IP") ?? "unknown")
       : "user:" + user!.id;
-    const bucket = path.endsWith("/renew") ? "lease" : "board";
-    if (!(await env.BOARD_LIMIT.limit({ key: bucket + ":" + actor })).success) {
+    if (!(await env.BOARD_LIMIT.limit({ key: actor })).success) {
       const response = failure(
         "Too many board requests. Try again in a minute.",
         429,
