@@ -244,6 +244,21 @@ export default {
  }
  if(path==='/test-expire')return Response.json(await env.ROOMS.getByName('old').exerciseExpiry())
  if(path==='/test-sweep'){await worker.scheduled({},env);return new Response("done")}
+ // Test-only fault injection around the actual D1 binding.
+ const fault=new URL(request.url).searchParams.get("storageFault")
+ if(fault){
+   const db=env.DB
+   const wrapper=Object.create(db)
+   wrapper.prepare=(query)=>{
+     if(fault==="lookup"&&query.startsWith("SELECT owner FROM boards JOIN"))throw Error("private lookup error")
+     const statement=db.prepare(query)
+     if(fault==="lost-claim"&&query.startsWith("UPDATE boards SET owner=")){
+       return {bind(...args){return {async all(){await statement.bind(...args).all();throw Error("response lost")}}}}
+     }
+     return statement
+   }
+   return worker.fetch(request,{...env,DB:wrapper},ctx)
+ }
  return worker.fetch(request,env,ctx)
  }
 }
@@ -635,6 +650,9 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       }
     },
   );
+  const lookup = await post(path + "delete?storageFault=lookup", {}, owner);
+  assert.equal(lookup.status, 503);
+  assert.equal((await lookup.json()).code, "deletionUnconfirmed");
   // A D1 failure after erasing the room must not leave a permanent board.
   await db.exec(
     "CREATE TRIGGER fail_delete BEFORE DELETE ON boards BEGIN SELECT RAISE(ABORT, 'outage'); END;",
@@ -643,6 +661,9 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.deepEqual(await boards(owner), []);
   assert.equal((await post(path + "member", {}, owner)).status, 404);
   assert.deepEqual(await boards(editor), []);
+  const repeated = await post(path + "delete", {}, owner);
+  assert.equal(repeated.status, 404);
+  assert.equal((await repeated.json()).code, "unavailable");
   await db.exec("DROP TRIGGER fail_delete");
   await mf.dispatchFetch(origin + "/test-sweep");
   assert.equal(
@@ -975,6 +996,41 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.ok((await boards(owner)).some((b) => b.id === other.id));
   assert.equal((await post("claim", { key: hostKey }, editor)).status, 403);
 
+  await t.test(
+    "a lost reservation response recovers without resubmitting the claim",
+    async () => {
+      const lost = await (
+        await mf.dispatchFetch(origin + "/test-legacy?owner=lost-host")
+      ).json();
+      const lostKey = randomBytes(20).toString("hex");
+      await db
+        .prepare("INSERT INTO hosts VALUES('lost-host',?,'Lost')")
+        .bind(createHash("sha256").update(lostKey).digest("hex"))
+        .run();
+      const response = await post(
+        "claim?storageFault=lost-claim",
+        { key: lostKey },
+        editor,
+      );
+      assert.equal(response.status, 503);
+      const failure = await response.json();
+      assert.equal(failure.code, "claimUnconfirmed");
+      assert.match(failure.error, /15 minutes/);
+      assert.equal(
+        await db
+          .prepare("SELECT lifecycle FROM boards WHERE id=?")
+          .bind(lost.id)
+          .first("lifecycle"),
+        "claiming",
+      );
+      await mf.dispatchFetch(origin + "/test-sweep");
+      assert.ok((await boards(editor)).some((b) => b.id === lost.id));
+      assert.equal(
+        (await post("boards/" + lost.id + "/delete", {}, editor)).status,
+        200,
+      );
+    },
+  );
   // Two claimed boards plus 98 active boards fill the owner's quota.
   await db.exec(
     "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<98) INSERT INTO boards(id,owner,title,created,expires) SELECT 'quota-'||x,owner,'Full',0,9007199254740991 FROM n CROSS JOIN (SELECT owner FROM boards LIMIT 1)",

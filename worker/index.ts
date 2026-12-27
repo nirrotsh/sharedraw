@@ -1,5 +1,6 @@
 import type { Account, RoomResults } from "../src/contracts";
 import {
+  boardFailure,
   listBoards,
   createBoard,
   claimBoards,
@@ -156,12 +157,21 @@ async function route(
     return failure("Missing upgrade", 426);
   if (action === "member" && !memberInput.safeParse(body).success)
     return failure("Invalid membership request.");
-  const board = await env.DB.prepare(
-    "SELECT owner FROM boards JOIN user ON user.id=boards.owner WHERE boards.id=? AND lifecycle='active' AND expires>? AND user.emailVerified=1",
-  )
-    .bind(id, Date.now())
-    .first<{ owner: string }>();
-  if (!board) return failure("Board unavailable or expired.", 404);
+  let board;
+  try {
+    board = await env.DB.prepare(
+      "SELECT owner FROM boards JOIN user ON user.id=boards.owner WHERE boards.id=? AND lifecycle='active' AND expires>? AND user.emailVerified=1",
+    )
+      .bind(id, Date.now())
+      .first<{ owner: string }>();
+  } catch (error) {
+    if (action === "delete") return boardFailure("deletionUnconfirmed");
+    throw error;
+  }
+  if (!board)
+    return action === "delete"
+      ? boardFailure("unavailable")
+      : failure("Board unavailable or expired.", 404);
   const room = env.ROOMS.getByName(id);
   if (guest) {
     // Establish the browser secret before redemption so a lost join response is recoverable.

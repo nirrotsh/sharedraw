@@ -63,7 +63,11 @@ A 202 response means a durable claim or deletion job remains for the scheduled
 sweep. Wait for the next sweep and refresh the board list. A 503 with
 `creationUnconfirmed`, `claimUnconfirmed` or `deletionUnconfirmed` means the
 transition could not be confirmed. Refresh before retrying to avoid duplicate
-work. A 409 quota error requires freeing capacity. A missing board or invalid
+work. For an unconfirmed claim, first wait for the next 15-minute sweep.
+A transfer in progress is hidden from the board list and its original key
+cannot claim the same rows again. A 503 with `creationExpired` can be retried.
+These codes cover lifecycle operations after authentication. Authentication
+and session storage outages are outside this contract. A 409 quota error requires freeing capacity. A missing board or invalid
 claim key requires checking the board or key.
 
 Pending deletion logs identify room erasure or directory removal. Claim logs
