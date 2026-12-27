@@ -10,6 +10,11 @@
       "namespace_id": "8317",
       "simple": { "limit": 30, "period": 60 },
     },
+    {
+      "name": "BOARD_LIMIT",
+      "namespace_id": "8318",
+      "simple": { "limit": 120, "period": 60 },
+    },
   ],
   "triggers": { "crons": ["*/15 * * * *"] },
   "assets": {

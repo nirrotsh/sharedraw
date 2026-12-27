@@ -17,6 +17,7 @@ import { boardIdPattern } from "../src/shared";
 export { Room };
 export interface Env {
   AUTH_LIMIT: RateLimit;
+  BOARD_LIMIT: RateLimit;
   ASSETS: Fetcher;
   DB: D1Database;
   ROOMS: DurableObjectNamespace<Room>;
@@ -113,6 +114,21 @@ async function route(
       user: user ? { name } : null,
     } satisfies Account);
   if (!guest && (!user || !session)) return failure("Sign in first.", 401);
+  // A rotating board ID or guest link must not reset the caller's budget.
+  if (path === "/api/boards" || path.startsWith("/api/boards/")) {
+    const actor = guest
+      ? "guest:" + (request.headers.get("CF-Connecting-IP") ?? "unknown")
+      : "user:" + user!.id;
+    const bucket = path.endsWith("/renew") ? "lease" : "board";
+    if (!(await env.BOARD_LIMIT.limit({ key: bucket + ":" + actor })).success) {
+      const response = failure(
+        "Too many board requests. Try again in a minute.",
+        429,
+      );
+      response.headers.set("Retry-After", "60");
+      return response;
+    }
+  }
   if (user && session) {
     const actor = {
       id: user.id,

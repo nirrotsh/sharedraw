@@ -42,7 +42,10 @@ type State = {
 const attachment = (ws: WebSocket): Connection => ws.deserializeAttachment();
 export class Room extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
-  private rates = new WeakMap<WebSocket, { second: number; count: number }>();
+  private rates = new WeakMap<
+    WebSocket,
+    { second: number; count: number; bytes: number }
+  >();
   private initialized =
     this.sql
       .exec("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'")
@@ -250,6 +253,7 @@ export class Room extends DurableObject<Env> {
         now + grant.guestHours * 3600000,
       );
       this.save(s);
+      await scheduleEarlier(this.ctx.storage, grant.expires);
       return {};
     }
     delete grant.expires;
@@ -435,8 +439,10 @@ export class Room extends DurableObject<Env> {
       if (!requested)
         return failure("Enter a guest name of up to 40 characters.");
       const name = guest ? availableName(s.grants, requested, now) : requested;
-      s.grants.push({ id, name, role, digest, guestHours, expires: now + day });
+      const expires = Math.min(now + day, s.board.expires);
+      s.grants.push({ id, name, role, digest, guestHours, expires });
       this.save(s);
+      await scheduleEarlier(this.ctx.storage, expires);
       return Response.json({
         code: secret.match(/.{4}/g)!.join("-"),
         id,
@@ -501,16 +507,16 @@ export class Room extends DurableObject<Env> {
     const second = Math.floor(now / 1000);
     let rate = this.rates.get(ws);
     if (rate?.second !== second) {
-      rate = { second, count: 0 };
+      rate = { second, count: 0, bytes: 0 };
       this.rates.set(ws, rate);
     }
     if (++rate.count > 80) return ws.close(4013, "Slow down");
-    if (
-      typeof raw !== "string" ||
-      raw.length > PATCH_LIMIT ||
-      patchBytes(raw) > PATCH_LIMIT
-    )
+    if (typeof raw !== "string" || raw.length > PATCH_LIMIT)
       return ws.close(4008, "Limit exceeded");
+    const bytes = patchBytes(raw);
+    if (bytes > PATCH_LIMIT) return ws.close(4008, "Limit exceeded");
+    rate.bytes += bytes;
+    if (rate.bytes > 10 * PATCH_LIMIT) return ws.close(4013, "Slow down");
     let msg;
     try {
       msg = JSON.parse(raw);
@@ -588,7 +594,19 @@ export class Room extends DurableObject<Env> {
     );
     if (s.board.expires > now) {
       // Re-read after the storage await so a retry never republishes stale grants.
-      const pending = this.state();
+      let pending = this.state();
+      if (pending) {
+        const retained = pending.grants.filter((g) => active(g, now));
+        if (retained.length !== pending.grants.length) {
+          pending.grants = retained;
+          this.save(pending);
+        }
+        const next = Math.min(...retained.map((g) => g.expires ?? Infinity));
+        if (Number.isFinite(next)) {
+          await scheduleEarlier(this.ctx.storage, next);
+          pending = this.state();
+        }
+      }
       if (pending?.directoryPending) await this.updateDirectory(pending);
       if (this.state()?.modified)
         await this.ctx.blockConcurrencyWhile(async () => {
