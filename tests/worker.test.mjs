@@ -640,6 +640,20 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   );
   assert.ok((await boards(owner))[0].updated > 0);
   assert.equal((await boards(editor))[0].role, "editor");
+  await t.test(
+    "only the owner can revoke access and ownership is protected",
+    async () => {
+      const { people } = await (await get(path + "people", owner)).json();
+      const host = people.find((person) => person.role === "host");
+      const remove = (actor, id) =>
+        post(path + "access", { id, role: "remove" }, actor);
+      assert.equal((await remove(editor, invite.id)).status, 403);
+      assert.equal((await remove(editor, host.id)).status, 403);
+      assert.equal((await remove(owner, host.id)).status, 403);
+      const after = await (await get(path + "people", owner)).json();
+      assert.deepEqual(after.people, people);
+    },
+  );
   // A failed usage metric must not prevent a valid member opening a board.
   await db.exec(
     "CREATE TRIGGER fail_open BEFORE UPDATE OF last_opened_at ON board_members BEGIN SELECT RAISE(ABORT, 'outage'); END;",
@@ -661,6 +675,10 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     200,
   );
   assert.deepEqual(await boards(editor), []);
+  assert.deepEqual(await (await post(path + "member", {}, editor)).json(), {
+    member: false,
+  });
+  assert.equal((await post(path + "join", invite, editor)).status, 403);
   const second = await (
     await post(path + "invite", { role: "viewer" }, owner)
   ).json();
