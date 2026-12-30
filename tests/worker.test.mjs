@@ -433,25 +433,27 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.equal((await get("boards", unverified)).status, 401);
   await t.test("board throttling is isolated by account", async () => {
     const limited = await google("Limited");
-    let response;
-    // Allow one window boundary during the burst.
-    for (let i = 0; i < 241; i++) {
-      response = await get("boards", limited);
-      if (response.status === 429) {
-        assert.ok(i >= 120);
-        break;
-      }
-      assert.equal(response.status, 200);
-    }
-    assert.equal(response.status, 429);
-    assert.equal(response.headers.get("Retry-After"), "60");
-    assert.equal((await get("boards", await google("Other"))).status, 200);
+    const other = await google("Other");
     const board = "boards/" + crypto.randomUUID();
-    assert.equal(
-      (await post(board + "/renew", { peer: "p" }, limited)).status,
-      404,
-    );
-    assert.equal((await get(board + "/live", limited)).status, 426);
+    // Allow one window rollover during the burst or the isolation checks.
+    for (let i = 0; i < 242; i++) {
+      const response = await get("boards", limited);
+      if (response.status === 200) continue;
+      assert.equal(response.status, 429);
+      assert.ok(i >= 120);
+      assert.equal(response.headers.get("Retry-After"), "60");
+      assert.equal((await get("boards", other)).status, 200);
+      assert.equal(
+        (await post(board + "/renew", { peer: "p" }, limited)).status,
+        404,
+      );
+      assert.equal((await get(board + "/live", limited)).status, 426);
+      // Only accept the checks if the original account is still throttled.
+      const probe = await get("boards", limited);
+      if (probe.status === 429) return;
+      assert.equal(probe.status, 200);
+    }
+    assert.fail("could not verify isolation within a throttled window");
   });
   await t.test("rotating guest and board IDs share one IP budget", async () => {
     for (let i = 0; i < 241; i++) {
