@@ -16,7 +16,7 @@ import {
 import { roomSession } from "./roomSession";
 import { boardId, boardApi, guestQuery } from "./api";
 import { roomFrame } from "./roomFrame";
-import { SceneSync } from "./sync";
+import { SceneSync, patchBudget } from "./sync";
 type Info = { board: Board; brief: Brief; peer: Peer };
 export function useRoom(editor: ExcalidrawImperativeAPI | null) {
   const [info, setInfo] = useState<Info>(),
@@ -28,7 +28,7 @@ export function useRoom(editor: ExcalidrawImperativeAPI | null) {
     useState<(p: { pointer: { x: number; y: number } }) => void>();
   useEffect(() => {
     if (!editor) return;
-    const sync = new SceneSync();
+    const sync = new SceneSync(patchBudget());
     const ignored = new Set<string>();
     const cursors = new Map<SocketId, Collaborator>();
     let self: string,

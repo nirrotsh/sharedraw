@@ -10,6 +10,41 @@ import { createHash, randomBytes } from "node:crypto";
 const harness = `
 import worker, {Room} from "./index.js";
 export class LocalRoom extends Room {
+ async exerciseRetention(){
+   const now=Date.now()
+   await this.initialize({id:"retention",title:"Test",created:now,expires:Number.MAX_SAFE_INTEGER},{id:"host",name:"Host"},"",[])
+   const invite=await this.fetch(new Request("https://room/invite",{method:"POST",headers:{"X-Actor":JSON.stringify({id:"host"})},body:JSON.stringify({role:"viewer",guest:true,hours:1,name:"Guest"})}))
+   if(!invite.ok)throw Error("Invite failed")
+   const storage=this.ctx.storage
+   const scheduled=await storage.getAlarm()
+   const grants=()=>JSON.parse(storage.sql.exec("SELECT value FROM meta").one().value).grants
+   const expected=grants()[1].expires
+   const {code,id}=await invite.json()
+   const result=await this.redeem(code,null,"guest","host",id)
+   const shortened=!result.error && grants()[1].expires<expected && await storage.getAlarm()===grants()[1].expires
+   storage.sql.exec("UPDATE meta SET value=json_set(value,'$.grants[1].expires',0)")
+   storage.sql.exec("UPDATE meta SET value=json_insert(value,'$.grants[#]',json(?),'$.grants[#]',json(?))",JSON.stringify({id:"expired",role:"editor",expires:0}),JSON.stringify({id:"later",role:"viewer",expires:now+60000}))
+   await storage.deleteAlarm()
+   await this.alarm()
+   return {shortened,scheduled:scheduled===expected,remaining:grants().map(g=>g.user||g.id),rescheduled:(await storage.getAlarm())===now+60000}
+ }
+ async exerciseBudget(){
+   const now=Date.now()
+   await this.initialize({id:"budget",title:"Test",created:now,expires:now+60000},{id:"host",name:"Host"},"",[])
+   const clock=Date.now
+   let closed=0
+   const ws={deserializeAttachment:()=>({user:"host",until:now+60000,peer:{role:"host",id:"peer"}}),close(code){closed=code}}
+   const raw=JSON.stringify({type:"pointer",x:1,y:2,padding:"界".repeat(130000)})
+   try{
+     Date.now=()=>now
+     for(let i=0;i<10;i++)this.webSocketMessage(ws,raw)
+     Date.now=()=>now+1000
+     for(let i=0;i<10;i++)this.webSocketMessage(ws,raw)
+     const before=closed
+     this.webSocketMessage(ws,raw)
+     return {before,after:closed}
+   }finally{Date.now=clock}
+ }
  async exerciseFrameAccess(){
    const now=Date.now()
    await this.initialize({id:"frames",title:"Frames",created:now,expires:now+60000},{id:"old",name:"Old"},"",[])
@@ -168,6 +203,8 @@ export class LocalRoom extends Room {
 export default {
  async fetch(request,env,ctx){
  const path=new URL(request.url).pathname
+ if(path==='/test-retention')return Response.json(await env.ROOMS.getByName('retention').exerciseRetention())
+ if(path==='/test-budget')return Response.json(await env.ROOMS.getByName('budget').exerciseBudget())
  if(path==='/test-frame-access')return Response.json(await env.ROOMS.getByName('frames').exerciseFrameAccess())
  if(path==='/test-outage'){
    const query=new URL(request.url).searchParams
@@ -257,12 +294,39 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       d1Databases: ["DB"],
       durableObjects: { ROOMS: { className: "LocalRoom", useSQLite: true } },
       ratelimits: {
+        BOARD_LIMIT: {
+          namespace_id: "8318",
+          simple: { limit: 120, period: 60 },
+        },
         AUTH_LIMIT: { namespace_id: "8317", simple: { limit: 30, period: 60 } },
       },
     }),
   );
   t.after(() => mf.dispose());
   const db = await migrate(mf);
+  await t.test(
+    "permanent rooms erase expired invitations and guests and reschedule",
+    async () => {
+      assert.deepEqual(
+        await (await mf.dispatchFetch(origin + "/test-retention")).json(),
+        {
+          shortened: true,
+          scheduled: true,
+          remaining: ["host", "later"],
+          rescheduled: true,
+        },
+      );
+    },
+  );
+  await t.test(
+    "a socket cannot spend its entire frame budget on large payloads",
+    async () => {
+      assert.deepEqual(
+        await (await mf.dispatchFetch(origin + "/test-budget")).json(),
+        { before: 0, after: 4013 },
+      );
+    },
+  );
   await t.test(
     "cached frames enforce expiry, role changes, interview end, claim and erasure",
     async () => {
@@ -367,6 +431,48 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   };
   const unverified = await google("Unverified", false);
   assert.equal((await get("boards", unverified)).status, 401);
+  await t.test("board throttling is isolated by account", async () => {
+    const limited = await google("Limited");
+    const other = await google("Other");
+    const board = "boards/" + crypto.randomUUID();
+    // Allow one window rollover during the burst or the isolation checks.
+    for (let i = 0; i < 242; i++) {
+      const response = await get("boards", limited);
+      if (response.status === 200) continue;
+      assert.equal(response.status, 429);
+      assert.ok(i >= 120);
+      assert.equal(response.headers.get("Retry-After"), "60");
+      assert.equal((await get("boards", other)).status, 200);
+      assert.equal(
+        (await post(board + "/renew", { peer: "p" }, limited)).status,
+        404,
+      );
+      assert.equal((await get(board + "/live", limited)).status, 426);
+      // Only accept the checks if the original account is still throttled.
+      const probe = await get("boards", limited);
+      if (probe.status === 429) return;
+      assert.equal(probe.status, 200);
+    }
+    assert.fail("could not verify isolation within a throttled window");
+  });
+  await t.test("rotating guest and board IDs share one IP budget", async () => {
+    for (let i = 0; i < 241; i++) {
+      const response = await mf.dispatchFetch(
+        origin +
+          "/api/boards/" +
+          crypto.randomUUID() +
+          "/people?guest=" +
+          crypto.randomUUID(),
+        { headers: { "CF-Connecting-IP": "192.0.2.90" } },
+      );
+      if (response.status === 429) {
+        assert.ok(i >= 120);
+        return;
+      }
+      assert.equal(response.status, 404);
+    }
+    assert.fail("guest budget never enforced");
+  });
   const owner = await google("Nir");
   assert.equal((await (await get("me", owner)).json()).user.name, "Nir");
   const editor = await google("Alex");
