@@ -71,7 +71,8 @@ Create a Google OAuth web client for development with the redirect URI `http://1
 3. Choose **Share** and enter a guest name. Set access to **Editor** or **Viewer** and choose 1–24 hours (default 2). Generate the key and send the link and key to one person.
 4. Guests open the link and enter the key without signing in. The key must be used within 24 hours. First use starts the access window and binds the invitation to that browser. Reopen the same link there to reconnect. Switching browsers or clearing cookies requires a fresh invitation. Guests appear as **Name [Guest]** and cannot invite others. Revocation, interview end or board expiry ends access immediately.
 5. For ongoing access, select **Account member** instead. Members sign in with Google and redeem the key once, then use **Shared with me** on any device.
-6. Draw together and check off topics. The owner can run the timer, save snapshots and manage access. **End interview** permanently closes sharing and removes all participants except the owner. Deleting a board from **My boards** also erases its snapshots.
+6. To remove someone, open **Share** and choose the trash icon next to their name under **Board access**. This disconnects them immediately or cancels a pending invitation. Only the owner can remove access, and the owner cannot be removed.
+7. Draw together and check off topics. The owner can run the timer, save snapshots and manage access. **End interview** permanently closes sharing and removes all participants except the owner. Deleting a board from **My boards** also erases its snapshots.
 
 Local storage lives under `.wrangler/local`. Keep the demo on loopback and restart the command after changing browser code or credentials.
 
