@@ -1,5 +1,18 @@
 import type { Board, Person, Snapshot, User } from "./shared";
-export type ApiFailure = { error: string };
+const boardFailureCodes = [
+  "quota",
+  "creationExpired",
+  "creationUnconfirmed",
+  "unavailable",
+  "invalidClaim",
+  "claimUnconfirmed",
+  "deletionUnconfirmed",
+] as const;
+export type BoardFailureCode = (typeof boardFailureCodes)[number];
+export function boardFailureCode(value: unknown): BoardFailureCode | undefined {
+  return boardFailureCodes.find((code) => code === value);
+}
+export type ApiFailure = { error: string; code?: BoardFailureCode };
 type Empty = Record<string, never>;
 export type CreateBoard = {
   title: string;

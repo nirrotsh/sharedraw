@@ -54,3 +54,21 @@ npx wrangler deploy
 The client renews its five-minute connection lease every four minutes through an authenticated request. If renewal lapses, reconnect checks the session again. Sign-out in a different tab can leave an existing socket active until its lease expires. Removing a member and ending the interview disconnect affected members directly.
 
 A room validates drawing fields, retains only the supported properties, and updates a cached scene after each SQLite transaction. Patches are split at element boundaries. A single oversized edit or full room pauses synchronization and leaves the canvas available for export. Rate bursts trigger a delayed reconnect. Idle tabs check for an automatic WebSocket response every 25 seconds and reconnect after 10 seconds without a reply. After four failed retries with no progress, local edits remain exportable. The browser reconnects after 12 seconds without an initial scene or progress on pending writes. Reconnection compares unsaved edits to the latest server versions. Wait for the saving indicator to clear before leaving. The status indicator is visible on desktop and mobile.
+
+## Board recovery
+
+A 202 response means a durable claim or deletion job remains for the scheduled
+sweep. Wait for the next sweep and refresh the board list. A 503 with
+`creationUnconfirmed`, `claimUnconfirmed` or `deletionUnconfirmed` means the
+transition could not be confirmed. Refresh before retrying to avoid duplicate
+work. For an unconfirmed claim, first wait for the next 15-minute sweep.
+A transfer in progress is hidden from the board list and its original key
+cannot claim the same rows again. A 503 with `creationExpired` can be retried.
+These codes cover lifecycle operations after authentication. Authentication
+and session storage outages are outside this contract. A 409 quota error requires freeing capacity. A missing board or invalid
+claim key requires checking the board or key.
+
+Pending deletion logs identify room erasure or directory removal. Claim logs
+identify ownership transfer or directory activation. These logs omit board
+contents, keys, identities and raw storage errors. Never remove the directory
+retry record before the room is erased.

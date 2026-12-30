@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report board lifecycle failures with stable codes and identify the recovery step for pending claims and deletions.
+
 ## 0.1.2 - 2026-12-27
 
 ### Collaboration and performance

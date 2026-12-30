@@ -1,3 +1,4 @@
+import { boardFailureCode, type BoardFailureCode } from "./contracts";
 import { boardIdPattern } from "./shared";
 import type {
   Created,
@@ -12,9 +13,11 @@ import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 export type { Account, BoardEntry, ClaimResult } from "./contracts";
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly code?: BoardFailureCode;
+  constructor(status: number, message: string, code?: BoardFailureCode) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 async function request<T>(path: string, body?: object): Promise<T> {
@@ -30,10 +33,15 @@ async function request<T>(path: string, body?: object): Promise<T> {
   );
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) {
-    const error = data as { message?: string; error?: string } | null;
+    const error = data as {
+      message?: string;
+      error?: string;
+      code?: unknown;
+    } | null;
     throw new ApiError(
       res.status,
       error?.message || error?.error || "Request failed. Please try again.",
+      boardFailureCode(error?.code),
     );
   }
   return data as T;
