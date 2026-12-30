@@ -319,7 +319,7 @@ export class Room extends DurableObject<Env> {
         return this.directory(grants, now);
       case "invite":
       case "access":
-        return this.manageAccess(s, me, action, input, now, digest, secret);
+        return this.manageAccess(s, action, input, now, digest, secret);
       case "snapshot":
       case "download":
         return this.snapshot(action, input);
@@ -406,7 +406,6 @@ export class Room extends DurableObject<Env> {
   }
   private async manageAccess(
     s: State,
-    me: Grant,
     action: "invite" | "access",
     body: Record<string, unknown>,
     now: number,
@@ -442,7 +441,9 @@ export class Room extends DurableObject<Env> {
         id,
         name,
       } satisfies RoomResults<never>["invite"]);
-    } else if (action === "access" && target && target !== me) {
+    } else if (target) {
+      if (target.role === "host")
+        return failure("The owner's access cannot be changed.", 403);
       if (role === "remove") s.grants = grants.filter((g) => g !== target);
       else if (role === "editor" || role === "viewer") target.role = role;
       else return failure("Unknown role");
