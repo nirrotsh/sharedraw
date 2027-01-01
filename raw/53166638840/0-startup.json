@@ -1,0 +1,1082 @@
+[
+  {
+    "screen": "login",
+    "ms": 78.09999999999127,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 82.59999999999127,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 525,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 79.30000000000291,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 86.30000000000291,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 542.5999999999913,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 83.5,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 89.60000000000582,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 532.7999999999884,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 81.09999999999127,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 81.5,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 532,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 86,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 85.19999999999709,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 519.8999999999942,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 83.90000000000873,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 88.29999999998836,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 526.8999999999942,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 83.40000000000873,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 79.10000000000582,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 525.1999999999971,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 83.40000000000873,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 87.10000000000582,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 528.8000000000029,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 85.19999999999709,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 86.89999999999418,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 522.1999999999971,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 82.79999999998836,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 87.70000000001164,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 526.8000000000029,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 83.80000000000291,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 85,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 522.1000000000058,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 85.59999999999127,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 87.09999999999127,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 522,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 87.40000000000873,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 94.89999999999418,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 521.9000000000087,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 84.20000000001164,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 88.10000000000582,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 680.0999999999913,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 80.80000000000291,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 78.69999999999709,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 806,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 81.59999999999127,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 85.70000000001164,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 530,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 81.19999999999709,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 83.5,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 516.4000000000087,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 84.20000000001164,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 89.79999999998836,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 523.0999999999913,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 81.19999999999709,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 82.80000000000291,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 520.3000000000029,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  },
+  {
+    "screen": "login",
+    "ms": 79.80000000000291,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "dashboard",
+    "ms": 74.69999999999709,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      }
+    ]
+  },
+  {
+    "screen": "board",
+    "ms": 526.6999999999971,
+    "scripts": [
+      {
+        "file": "/assets/index-Dgasi10_.js",
+        "bytes": 242964
+      },
+      {
+        "file": "/assets/Room-znRM3WHg.js",
+        "bytes": 1098309
+      },
+      {
+        "file": "/assets/file-open-002ab408-BHUWm0Sh.js",
+        "bytes": 526
+      },
+      {
+        "file": "/assets/directory-open-4ed118d0-1i309Asm.js",
+        "bytes": 1515
+      },
+      {
+        "file": "/assets/file-save-745eba88-Bwdfz6OZ.js",
+        "bytes": 856
+      },
+      {
+        "file": "/assets/en-B4ZKOASM-CdBslULV.js",
+        "bytes": 600
+      },
+      {
+        "file": "/assets/roundRect-De-q2qkR.js",
+        "bytes": 2848
+      }
+    ]
+  }
+]
