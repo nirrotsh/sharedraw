@@ -55,6 +55,102 @@ test("pending invitations leave owner controls accessible on desktop and mobile"
     await page.getByTitle("Toggle interview panel").click({ trial: true });
   }
 });
+test("a delayed inbox poll cannot restore a declined invitation", async ({
+  page,
+}) => {
+  await login(page);
+  await page.keyboard.press("Escape");
+  const invitation = {
+    id: crypto.randomUUID(),
+    board: crypto.randomUUID(),
+    sender: "Alex",
+    role: "editor",
+  };
+  await page.route("**/api/invitations", (route) =>
+    route.fulfill({ json: [invitation] }),
+  );
+  await page.route("**/respond", (route) =>
+    route.fulfill({ json: { ok: true } }),
+  );
+  await page.goto("/");
+  const decline = page.getByRole("button", { name: "Decline" });
+  await expect(decline).toBeVisible();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/invitations", async (route) => {
+    await gate;
+    await route.fulfill({ json: [invitation] });
+  });
+  const started = page.waitForRequest("**/api/invitations");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await started;
+  await decline.click();
+  await expect(decline).toHaveCount(0);
+  const received = page.waitForResponse("**/api/invitations");
+  release();
+  await (await received).finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(decline).toHaveCount(0);
+});
+
+test("resend locks pending controls until the replacement ID is loaded", async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByLabel("Board title").fill("Resend");
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  const email = "alex@example.com";
+  let id = "original",
+    failed = false;
+  await page.route("**/people", (route) =>
+    failed
+      ? route.fulfill({ status: 503, json: { error: "Directory unavailable" } })
+      : route.fulfill({
+          json: {
+            people: [{ id, email, name: email, role: "editor", pending: true }],
+            shots: [],
+          },
+        }),
+  );
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/mail", async (route) => {
+    await gate;
+    id = "replacement";
+    failed = true;
+    await route.fulfill({ status: 502, json: { error: "Delivery uncertain" } });
+  });
+  await page.getByRole("button", { name: "Share" }).click();
+  const resend = page.getByRole("button", { name: "Resend", exact: true }),
+    role = page.getByLabel("Role for " + email),
+    remove = page.getByTitle("Remove access");
+  await resend.click();
+  for (const control of [role, remove, resend])
+    await expect(control).toBeDisabled();
+  release();
+  await expect(page.getByText(/Directory unavailable/)).toBeVisible();
+  for (const control of [role, remove, resend])
+    await expect(control).toBeDisabled();
+  failed = false;
+  await page.getByText("Retry", { exact: true }).click();
+  await expect(role).toBeEnabled();
+  await page.route("**/access", (route) =>
+    route.fulfill({ json: { ok: true } }),
+  );
+  const changed = page.waitForRequest("**/access");
+  await role.selectOption("viewer");
+  expect((await changed).postDataJSON().id).toBe("replacement");
+});
 test("Gmail invitations survive sign-out and sign-in without reconnecting", async ({
   browser,
   page,
@@ -97,6 +193,12 @@ test("Gmail invitations survive sign-out and sign-in without reconnecting", asyn
   await expect(colleague.getByText("Accept & join")).toHaveCount(0);
   await colleague.goto("/");
   await expect(colleague.getByTitle("Sign out")).toBeVisible();
+  // The room accepts the invitation, but the browser loses the response.
+  await colleague.route("**/respond", async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    await route.abort("failed");
+  });
   await colleague.getByText("Accept & join").click();
   await ready(colleague, "editor");
   await colleague.goto(colleague.url() + "?sharing=1");
@@ -119,7 +221,17 @@ test("Gmail invitations survive sign-out and sign-in without reconnecting", asyn
   );
   const recipient = await browser.newPage();
   await recipient.goto(board.pathname + "?invitation=" + id);
+  await recipient.route(
+    "**/api/invitations",
+    (route) => route.abort("failed"),
+    { times: 1 },
+  );
   await signIn(recipient, offline);
+  await expect(recipient.getByRole("alert")).toContainText(
+    "Couldn’t check this invitation",
+  );
+  await expect(recipient.getByText(/No pending invitation/)).toHaveCount(0);
+  await recipient.evaluate(() => window.dispatchEvent(new Event("focus")));
   await recipient.locator(".card").getByText("Accept & join").click();
   await ready(recipient, "editor");
   await recipient.close();

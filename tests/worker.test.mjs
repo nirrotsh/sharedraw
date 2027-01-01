@@ -306,6 +306,19 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   t.after(() => mf.dispose());
   const db = await migrate(mf);
   await t.test(
+    "the invitation sweep can look up expired invitations by deadline",
+    async () => {
+      const plan = await db
+        .prepare("EXPLAIN QUERY PLAN DELETE FROM invitations WHERE expires<=?")
+        .bind(Date.now())
+        .all();
+      assert.match(
+        plan.results.map((row) => row.detail).join(" "),
+        /SEARCH invitations USING (?:COVERING )?INDEX invitation_expiry/,
+      );
+    },
+  );
+  await t.test(
     "permanent rooms erase expired invitations and guests and reschedule",
     async () => {
       assert.deepEqual(

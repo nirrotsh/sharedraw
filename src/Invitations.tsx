@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, boardApi, boardId } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, boardApi, boardId, confirmAccessAfterError } from "./api";
 import type { Results } from "./contracts";
 import { Join } from "./Join";
 import type { Person } from "./shared";
@@ -161,21 +161,25 @@ export function Invitations({ target }: { target?: string }) {
   const [items, setItems] = useState<Results["invitations"]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [loaded, setLoaded] = useState(false);
+  const [inbox, setInbox] = useState<"loading" | "ready" | "failed">("loading");
+  const revision = useRef(0);
   useEffect(() => {
     let stopped = false;
     let polling = false;
     async function poll() {
       if (polling) return;
       polling = true;
+      const started = revision.current;
       try {
         const list = await api("invitations");
-        if (!stopped) setItems(list);
+        if (!stopped && started === revision.current) {
+          setItems(list);
+          setInbox("ready");
+        }
       } catch {
-        /* Retry on the next poll. */
+        if (!stopped && started === revision.current) setInbox("failed");
       } finally {
         polling = false;
-        if (!stopped) setLoaded(true);
       }
     }
     const refresh = () => void poll();
@@ -193,7 +197,17 @@ export function Invitations({ target }: { target?: string }) {
     : items.find((i) => !dismissed.includes(i.id));
   if (!item) {
     if (!target) return null;
-    if (!loaded) return <p>Checking invitation…</p>;
+    if (inbox === "loading") return <p>Checking invitation…</p>;
+    if (inbox === "failed")
+      return (
+        <>
+          <p role="alert">
+            Couldn’t check this invitation. We’ll retry automatically. You can
+            also enter the key from the email.
+          </p>
+          <Join />
+        </>
+      );
     return (
       <>
         <p>
@@ -213,7 +227,14 @@ export function Invitations({ target }: { target?: string }) {
         ? window.open("about:blank", "_blank")
         : null;
     try {
-      await boardApi("respond", { id: item.id, accept }, item.board);
+      await boardApi("respond", { id: item.id, accept }, item.board).catch(
+        async (error) => {
+          if (!accept) throw error;
+          await confirmAccessAfterError(item.board, error);
+        },
+      );
+      // Discard inbox snapshots requested before this decision completed.
+      revision.current++;
       setItems((list) => list.filter((i) => i.id !== item.id));
       if (accept) (tab || window).location.assign("/board/" + item.board);
       else if (target) location.replace("/");
