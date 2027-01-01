@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep invitation alerts below the header, allow dismissal without declining and reopen sharing after Gmail consent only for owners of open interviews.
+
 - Invite co-interviewers by email through Gmail, respond in ShareDraw and reuse recent recipients.
 
 - Limit board API traffic and WebSocket bytes and clean up expired guest access and invitations.

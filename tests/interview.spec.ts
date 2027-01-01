@@ -28,7 +28,34 @@ async function invite(page: Page, role: string) {
   const { code } = await response.json();
   return { url, code };
 }
-test("connect Gmail and invite a co-interviewer already signed in", async ({
+test("pending invitations leave owner controls accessible on desktop and mobile", async ({
+  page,
+}) => {
+  await login(page);
+  await page.route("**/api/invitations", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: crypto.randomUUID(),
+          board: crypto.randomUUID(),
+          sender: "Alex",
+          role: "editor",
+        },
+      ],
+    }),
+  );
+  await page.getByLabel("Board title").fill("Active interview");
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  await expect(page.getByLabel("Dismiss invitation")).toBeVisible();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.getByTitle("Export drawing").click({ trial: true });
+    await page.getByRole("button", { name: "Share" }).click({ trial: true });
+    await page.getByTitle("Toggle interview panel").click({ trial: true });
+  }
+});
+test("Gmail invitations survive sign-out and sign-in without reconnecting", async ({
   browser,
   page,
 }) => {
@@ -41,22 +68,40 @@ test("connect Gmail and invite a co-interviewer already signed in", async ({
   await colleague.keyboard.press("Escape");
   await page.getByRole("button", { name: "Share" }).click();
   await page.getByLabel("Invite as").selectOption("account");
-  await page.route("https://accounts.google.com/**", (route) => {
-    const url = new URL(route.request().url());
-    expect(url.searchParams.get("scope")).toContain("gmail.send");
-    expect(url.searchParams.get("access_type")).toBe("offline");
-    return route.fulfill({
-      status: 302,
-      headers: { Location: callback(url.href, owner) },
-    });
-  });
+  await page.route(
+    "https://accounts.google.com/**",
+    (route) => {
+      const url = new URL(route.request().url());
+      expect(url.searchParams.get("scope")).toContain("gmail.send");
+      expect(url.searchParams.get("access_type")).toBe("offline");
+      return route.fulfill({
+        status: 302,
+        headers: { Location: callback(url.href, owner) },
+      });
+    },
+    { times: 1 },
+  );
   await page.getByText("Connect Gmail", { exact: true }).click();
   await page.getByLabel("Email address").fill(person.email);
   await page.getByText("Send invite").click();
   await expect(page.getByText(/Invitation sent to/)).toBeVisible();
   await colleague.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(colleague.getByLabel("Dismiss invitation")).toBeVisible();
+  await colleague.getByTitle("Sign out").click({ trial: true });
+  await colleague.getByLabel("Dismiss invitation").click();
+  const polled = colleague.waitForResponse((r) =>
+    r.url().endsWith("/api/invitations"),
+  );
+  await colleague.evaluate(() => window.dispatchEvent(new Event("focus")));
+  expect(await (await polled).json()).toHaveLength(1);
+  await expect(colleague.getByText("Accept & join")).toHaveCount(0);
+  await colleague.goto("/");
+  await expect(colleague.getByTitle("Sign out")).toBeVisible();
   await colleague.getByText("Accept & join").click();
   await ready(colleague, "editor");
+  await colleague.goto(colleague.url() + "?sharing=1");
+  await ready(colleague, "editor");
+  await expect(colleague.getByLabel("Invite as")).toHaveCount(0);
   await colleague.close();
   // A second recipient opens the emailed link before signing in.
   const offline = { name: "Sam", email: crypto.randomUUID() + "@example.com" };
@@ -78,7 +123,19 @@ test("connect Gmail and invite a co-interviewer already signed in", async ({
   await recipient.locator(".card").getByText("Accept & join").click();
   await ready(recipient, "editor");
   await recipient.close();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect(page.getByLabel("Invite as")).toHaveValue("guest");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByText("End interview").click();
+  await expect(page.getByLabel("Invite as")).toHaveCount(0);
+  await page.goto(board.pathname + "?sharing=1");
+  await ready(page, "owner");
+  await expect(page.getByLabel("Invite as")).toHaveCount(0);
+  // A fresh identity sign-in must keep Gmail delivery working without reconnecting.
   await page.goto("/");
+  await page.getByTitle("Sign out").click();
+  await signIn(page, owner);
   await page.getByRole("button", { name: "New board" }).click();
   await page.getByLabel("Board title").fill("Next interview");
   await page.getByText("Create board").click();

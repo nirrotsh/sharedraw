@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { Dialog } from "./Dialog";
 import { Timer } from "./Timer";
-import { CoInterviewers } from "./Invitations";
+import { CoInterviewers, Invitations } from "./Invitations";
 import { boardApi, guestId } from "./api";
 import type { RoomRequests, RoomResults } from "./contracts";
 import { useRoom } from "./useRoom";
@@ -34,10 +34,15 @@ import { participantLabel, type Person, type Snapshot } from "./shared";
 import { ProjectLink } from "./ProjectLink";
 import "./room.css";
 Object.assign(window, { EXCALIDRAW_ASSET_PATH: "/" });
-const returningFromGmail = new URLSearchParams(location.search).has("sharing");
-function Share({ close }: { close: () => void }) {
+function Share({
+  initialGuest,
+  close,
+}: {
+  initialGuest: boolean;
+  close: () => void;
+}) {
   const [people, setPeople] = useState<Person[]>([]),
-    [guest, setGuest] = useState(!returningFromGmail),
+    [guest, setGuest] = useState(initialGuest),
     [invite, setInvite] = useState<RoomResults<never>["invite"]>(),
     [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false),
@@ -47,10 +52,7 @@ function Share({ close }: { close: () => void }) {
       .then((d) => setPeople(d.people))
       .catch((e) => setError(e.message));
   }
-  useEffect(() => {
-    load();
-    if (returningFromGmail) history.replaceState(null, "", location.pathname);
-  }, []);
+  useEffect(load, []);
   const pending = people.some((p) => p.pending && p.email);
   useEffect(() => {
     if (!pending) return;
@@ -291,17 +293,29 @@ const components = [
 export default function Room() {
   const [editor, setEditor] = useState<ExcalidrawImperativeAPI | null>(null),
     [open, setOpen] = useState(innerWidth > 760),
-    [share, setShare] = useState(returningFromGmail),
+    [share, setShare] = useState<"guest" | "account" | null>(() =>
+      new URLSearchParams(location.search).get("sharing") === "1"
+        ? "account"
+        : null,
+    ),
     [shots, setShots] = useState<Snapshot[]>([]),
     [formats, setFormats] = useState(false);
   const { info, peers, status, failure, sendPointer, warning, setWarning } =
     useRoom(editor);
   const brief = info?.brief,
     host = info?.peer.role === "host",
+    canShare = host && !!brief && !brief.closed,
     locked =
       !info ||
       info.peer.role === "viewer" ||
       (status !== "Live" && status !== "Saving…");
+  useEffect(() => {
+    const url = new URL(location.href);
+    if (url.searchParams.get("sharing") === "1") {
+      url.searchParams.delete("sharing");
+      history.replaceState(history.state, "", url);
+    }
+  }, []);
   useEffect(() => {
     if (host)
       boardApi("people")
@@ -467,10 +481,10 @@ export default function Room() {
         <button title="Export drawing" onClick={() => setFormats(true)}>
           <Download />
         </button>
-        {host && !brief?.closed && (
+        {canShare && (
           <button
             className="primary"
-            onClick={() => setShare(true)}
+            onClick={() => setShare("guest")}
             aria-label="Share"
           >
             <UserPlus />
@@ -485,6 +499,7 @@ export default function Room() {
           <PanelRight />
         </button>
       </header>
+      {!guestId && <Invitations />}
       <main>
         <div
           className="drawing"
@@ -600,7 +615,9 @@ export default function Room() {
           </aside>
         )}
       </main>
-      {share && <Share close={() => setShare(false)} />}
+      {canShare && share && (
+        <Share initialGuest={share === "guest"} close={() => setShare(null)} />
+      )}
       {formats && (
         <Dialog title="Export drawing" close={() => setFormats(false)}>
           <p>Download the current canvas.</p>

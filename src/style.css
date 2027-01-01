@@ -371,9 +371,13 @@
     }
   }
 }
+.invitation-position {
+  position: relative;
+  height: 0;
+}
 .invitation-alert {
-  position: fixed;
-  top: 16px;
+  position: absolute;
+  top: 8px;
   right: 16px;
   z-index: 10000;
   max-width: min(380px, calc(100vw - 32px));
@@ -384,6 +388,17 @@
   box-shadow: 0 6px 30px #192d2826;
   overflow-wrap: anywhere;
 }
+.invitation-alert strong {
+  display: block;
+  padding-right: 26px;
+}
+.dismiss-invitation {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font-size: 19px;
+}
 .invitation-alert .row {
+  flex-wrap: wrap;
   margin-top: 12px;
 }

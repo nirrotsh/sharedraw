@@ -57,7 +57,6 @@ function App() {
   if (account.member)
     return (
       <Suspense fallback={<div className="center">Opening board…</div>}>
-        {!guestId && <Invitations />}
         <Room />
       </Suspense>
     );
@@ -80,7 +79,6 @@ function App() {
     boardId && new URLSearchParams(location.search).get("invitation");
   return (
     <>
-      {!invitation && <Invitations />}
       <header>
         <Brand />
         <span className="grow" />
@@ -89,6 +87,7 @@ function App() {
           <LogOut />
         </button>
       </header>
+      {!invitation && <Invitations />}
       {boardId ? (
         <div className="center">
           <section className="card">

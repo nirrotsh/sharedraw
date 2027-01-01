@@ -157,6 +157,7 @@ export function CoInterviewers({
 }
 
 export function Invitations({ target }: { target?: string }) {
+  const [dismissed, setDismissed] = useState<string[]>([]);
   const [items, setItems] = useState<Results["invitations"]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -189,7 +190,7 @@ export function Invitations({ target }: { target?: string }) {
   }, []);
   const item = target
     ? items.find((i) => i.id === target && i.board === boardId)
-    : items[0];
+    : items.find((i) => !dismissed.includes(i.id));
   if (!item) {
     if (!target) return null;
     if (!loaded) return <p>Checking invitation…</p>;
@@ -223,11 +224,8 @@ export function Invitations({ target }: { target?: string }) {
       setBusy(false);
     }
   }
-  return (
-    <aside
-      className={target ? "notice" : "invitation-alert"}
-      aria-live="polite"
-    >
+  const content = (
+    <div className={target ? "notice" : "invitation-alert"} aria-live="polite">
       <strong>
         {item.sender} invited you to join as{" "}
         {item.role === "editor" ? "an editor" : "a viewer"}.
@@ -245,6 +243,25 @@ export function Invitations({ target }: { target?: string }) {
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-    </aside>
+      {!target && (
+        <button
+          className="dismiss-invitation"
+          aria-label="Dismiss invitation"
+          title="Dismiss until reload"
+          disabled={busy}
+          onClick={() => {
+            setDismissed((ids) => [...ids, item.id]);
+            setError("");
+          }}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  );
+  return target ? (
+    content
+  ) : (
+    <div className="invitation-position">{content}</div>
   );
 }
