@@ -1,7 +1,8 @@
 import { useRef, useState, type FormEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import {
-  ApiError,
+  hasAccess,
+  confirmAccessAfterError,
   boardId,
   boardApi,
   guestQuery,
@@ -16,21 +17,11 @@ function pastedBoardId(input: string) {
   return boardIdFromPath(url.pathname) ?? "";
 }
 
-async function hasAccess(id: string) {
-  return (await boardApi("member", { lookupOnly: true }, id)).member;
-}
-
 async function redeemKey(id: string, code: string) {
   try {
     await boardApi("join", { code }, id);
   } catch (error) {
-    if (error instanceof ApiError && error.status >= 400 && error.status < 500)
-      throw error;
-    // The room may have consumed the key before the response was lost.
-    if (!(await hasAccess(id).catch(() => false)))
-      throw new Error(
-        "Couldn’t confirm access. Check your connection and try joining again.",
-      );
+    await confirmAccessAfterError(id, error);
   }
 }
 

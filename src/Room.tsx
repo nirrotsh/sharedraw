@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CaptureUpdateAction,
   convertToExcalidrawElements,
@@ -47,18 +47,37 @@ function Share({
     [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false),
     [error, setError] = useState("");
+  const currentLoad = useRef<Promise<RoomResults<never>["people"]> | null>(
+    null,
+  );
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
   function load() {
-    boardApi("people")
-      .then((d) => setPeople(d.people))
-      .catch((e) => setError(e.message));
+    const request = boardApi("people");
+    currentLoad.current = request;
+    request
+      .then((d) => {
+        if (request !== currentLoad.current) return;
+        setPeople(d.people);
+        setRefreshing(false);
+        setLoadError("");
+      })
+      .catch((e) => {
+        if (request === currentLoad.current) setLoadError(e.message);
+      })
+      .finally(() => {
+        if (request === currentLoad.current) currentLoad.current = null;
+      });
   }
   useEffect(load, []);
   const pending = people.some((p) => p.pending && p.email);
   useEffect(() => {
-    if (!pending) return;
-    const timer = setInterval(load, 5000);
+    if (!pending && !refreshing) return;
+    const timer = setInterval(() => {
+      if (!currentLoad.current) load();
+    }, 5000);
     return () => clearInterval(timer);
-  }, [pending]);
+  }, [pending, refreshing]);
   const [resent, setResent] = useState("");
   async function resend(p: Person) {
     if (!p.email || p.role === "host") return;
@@ -71,6 +90,8 @@ function Share({
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      // Even failed delivery can replace the invitation ID in the room.
+      setRefreshing(true);
       setBusy(false);
       load();
     }
@@ -220,13 +241,18 @@ function Share({
       )}
       {error && <p role="alert">{error}</p>}
       <h3>Board access</h3>
+      {loadError && (
+        <p role="alert">
+          {loadError} <button onClick={load}>Retry</button>
+        </p>
+      )}
       {people.map((p) => (
         <div className="row person" key={p.id}>
           <span className="grow">
             {p.name}
             {p.pending && <small>Pending</small>}
             {p.pending && p.email && (
-              <button disabled={busy} onClick={() => resend(p)}>
+              <button disabled={busy || refreshing} onClick={() => resend(p)}>
                 Resend
               </button>
             )}
@@ -248,6 +274,7 @@ function Share({
           ) : (
             <>
               <select
+                disabled={busy || (refreshing && p.pending)}
                 aria-label={"Role for " + p.name}
                 value={p.role}
                 onChange={(e) => access(p.id, e.target.value)}
@@ -256,7 +283,7 @@ function Share({
                 <option value="editor">Editor</option>
               </select>
               <button
-                disabled={busy}
+                disabled={busy || (refreshing && p.pending)}
                 title="Remove access"
                 onClick={() => access(p.id, "remove")}
               >

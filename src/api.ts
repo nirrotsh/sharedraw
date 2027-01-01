@@ -70,3 +70,17 @@ export function boardApi<K extends keyof RoomRequests>(
 export function boardApi(path: string, body?: object, id = boardId) {
   return request("boards/" + id + "/" + path + guestQuery, body);
 }
+
+export async function hasAccess(id: string) {
+  return (await boardApi("member", { lookupOnly: true }, id)).member;
+}
+
+// The room may have granted access before the response was lost.
+export async function confirmAccessAfterError(id: string, error: unknown) {
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500)
+    throw error;
+  if (!(await hasAccess(id).catch(() => false)))
+    throw new Error(
+      "Couldn’t confirm access. Check your connection and try joining again.",
+    );
+}

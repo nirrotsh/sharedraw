@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover lost invitation acceptances, distinguish inbox failures from empty results, prevent stale invitation actions and index expiry cleanup.
+
 - Keep invitation alerts below the header, allow dismissal without declining and reopen sharing after Gmail consent only for owners of open interviews.
 
 - Invite co-interviewers by email through Gmail, respond in ShareDraw and reuse recent recipients.
