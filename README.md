@@ -70,7 +70,13 @@ Create a Google OAuth web client for development with the redirect URI `http://1
 2. Choose **New board**. Enter a title or choose **Use example**. Boards stay until deleted unless you select automatic deletion after seven days.
 3. Choose **Share** and enter a guest name. Set access to **Editor** or **Viewer** and choose 1–24 hours (default 2). Generate the key and send the link and key to one person.
 4. Guests open the link and enter the key without signing in. The key must be used within 24 hours. First use starts the access window and binds the invitation to that browser. Reopen the same link there to reconnect. Switching browsers or clearing cookies requires a fresh invitation. Guests appear as **Name [Guest]** and cannot invite others. Revocation, interview end or board expiry ends access immediately.
-5. For ongoing access, select **Account member** instead. Members sign in with Google and redeem the key once, then use **Shared with me** on any device.
+5. For a co-interviewer, choose **Share → Co-interviewer → Connect Gmail**. Use your signed-in Google account. Enter their primary Google email or pick a recent co-interviewer. Editor is the default. Each invitation sends an email and appears in ShareDraw for matching Gmail and Google Workspace users. They can accept or decline, or sign in with the invited address and use the board ID and key. Resending replaces the old key. Invitations expire after 24 hours or earlier if the interview ends or the board expires. Accepted members can reopen the board from **Shared with me**.
+
+### Gmail setup
+
+Apply the D1 migrations (including `0008_invites.sql`) before deploying. Enable the Gmail API in the Google Cloud project that owns your OAuth client. Add `https://www.googleapis.com/auth/gmail.send` to the OAuth consent screen and authorize test users while the app is in testing. Public use may require Google verification. The existing Google callback URI is reused. Gmail connection requests offline access so Better Auth can refresh encrypted credentials. Disconnect Gmail clears the stored sending credentials. To revoke the Google grant, remove the app in Google Account settings.
+
+Use a Gmail or Google Workspace mailbox, including a Workspace primary address on a personal domain. Alternate sender aliases are unsupported. If Gmail delivery fails, the invitation remains pending. Check permissions and resend or remove access. Guest links require no Gmail authorization.
 6. To remove someone, open **Share** and choose the trash icon next to their name under **Board access**. This disconnects them immediately or cancels a pending invitation. Only the owner can remove access, and the owner cannot be removed.
 7. Draw together and check off topics. The owner can run the timer, save snapshots and manage access. **End interview** permanently closes sharing and removes all participants except the owner. Deleting a board from **My boards** also erases its snapshots.
 

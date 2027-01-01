@@ -5,6 +5,7 @@ export type Grant = {
   role: Role;
   user?: string;
   guestHours?: number;
+  email?: string;
   digest?: string;
   expires?: number;
 };

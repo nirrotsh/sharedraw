@@ -371,3 +371,19 @@
     }
   }
 }
+.invitation-alert {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 10000;
+  max-width: min(380px, calc(100vw - 32px));
+  background: white;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 6px 30px #192d2826;
+  overflow-wrap: anywhere;
+}
+.invitation-alert .row {
+  margin-top: 12px;
+}

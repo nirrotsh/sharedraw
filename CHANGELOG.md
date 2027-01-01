@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Invite co-interviewers by email through Gmail, respond in ShareDraw and reuse recent recipients.
+
 - Limit board API traffic and WebSocket bytes and clean up expired guest access and invitations.
 
 - Report board lifecycle failures with stable codes and identify the recovery step for pending claims and deletions.

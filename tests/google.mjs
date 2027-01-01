@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 
-export function mockGoogle() {
+export function mockGoogle(messages = []) {
   // Exercise the real OAuth state, callback, ID token and session machinery
   // with a local provider key and no network or Google credentials.
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
@@ -11,6 +11,21 @@ export function mockGoogle() {
   const encode = (value) =>
     Buffer.from(JSON.stringify(value)).toString("base64url");
   return async (request) => {
+    if (
+      request.url ===
+      "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+    ) {
+      if (request.headers.get("Authorization") !== "Bearer mock")
+        return new Response(null, { status: 401 });
+      const mail = Buffer.from(
+        (await request.json()).raw,
+        "base64url",
+      ).toString();
+      messages.push(mail);
+      return mail.includes("To: fail@")
+        ? new Response(null, { status: 403 })
+        : Response.json({ id: "sent" });
+    }
     if (request.url === "https://www.googleapis.com/oauth2/v3/certs")
       return Response.json({
         keys: [{ ...publicKey.export({ format: "jwk" }), kid: "test" }],
@@ -37,6 +52,12 @@ export function mockGoogle() {
       ).toString("base64url");
       return Response.json({
         access_token: "mock",
+        ...(identity.gmail
+          ? {
+              scope: "openid email https://www.googleapis.com/auth/gmail.send",
+              refresh_token: "offline",
+            }
+          : {}),
         token_type: "Bearer",
         expires_in: 600,
         id_token: payload + "." + signature,

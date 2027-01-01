@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, useEffect } from "react";
 import { LogOut } from "lucide-react";
 import { api, boardId, boardApi, guestId, type Account } from "./api";
 import { Brand } from "./Poster";
+import { Invitations } from "./Invitations";
 import { Login } from "./Login";
 import { Join } from "./Join";
 import { Home } from "./Home";
@@ -56,6 +57,7 @@ function App() {
   if (account.member)
     return (
       <Suspense fallback={<div className="center">Opening board…</div>}>
+        {!guestId && <Invitations />}
         <Room />
       </Suspense>
     );
@@ -74,8 +76,11 @@ function App() {
       </div>
     );
   if (!account.user) return <Login configured={account.google} />;
+  const invitation =
+    boardId && new URLSearchParams(location.search).get("invitation");
   return (
     <>
+      {!invitation && <Invitations />}
       <header>
         <Brand />
         <span className="grow" />
@@ -88,7 +93,7 @@ function App() {
         <div className="center">
           <section className="card">
             <h2>Join shared board</h2>
-            <Join />
+            {invitation ? <Invitations target={invitation} /> : <Join />}
             <a href="/">Back to my boards</a>
           </section>
         </div>

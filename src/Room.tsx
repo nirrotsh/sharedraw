@@ -26,16 +26,18 @@ import {
 } from "lucide-react";
 import { Dialog } from "./Dialog";
 import { Timer } from "./Timer";
-import { boardApi, boardId, guestId } from "./api";
+import { CoInterviewers } from "./Invitations";
+import { boardApi, guestId } from "./api";
 import type { RoomRequests, RoomResults } from "./contracts";
 import { useRoom } from "./useRoom";
 import { participantLabel, type Person, type Snapshot } from "./shared";
 import { ProjectLink } from "./ProjectLink";
 import "./room.css";
 Object.assign(window, { EXCALIDRAW_ASSET_PATH: "/" });
+const returningFromGmail = new URLSearchParams(location.search).has("sharing");
 function Share({ close }: { close: () => void }) {
   const [people, setPeople] = useState<Person[]>([]),
-    [guest, setGuest] = useState(true),
+    [guest, setGuest] = useState(!returningFromGmail),
     [invite, setInvite] = useState<RoomResults<never>["invite"]>(),
     [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false),
@@ -45,7 +47,32 @@ function Share({ close }: { close: () => void }) {
       .then((d) => setPeople(d.people))
       .catch((e) => setError(e.message));
   }
-  useEffect(load, []);
+  useEffect(() => {
+    load();
+    if (returningFromGmail) history.replaceState(null, "", location.pathname);
+  }, []);
+  const pending = people.some((p) => p.pending && p.email);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  }, [pending]);
+  const [resent, setResent] = useState("");
+  async function resend(p: Person) {
+    if (!p.email || p.role === "host") return;
+    setBusy(true);
+    setError("");
+    setResent("");
+    try {
+      await boardApi("mail", { email: p.email, resend: p.id, role: p.role });
+      setResent(p.email);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      load();
+    }
+  }
   async function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
@@ -58,12 +85,12 @@ function Share({ close }: { close: () => void }) {
       const hours = Number(fields.get("hours"));
       if (guest && (!Number.isInteger(hours) || hours < 1 || hours > 24))
         throw new Error("Choose between 1 and 24 hours.");
-      const result = await boardApi(
-        "invite",
-        guest
-          ? { role, guest: true, name: String(fields.get("name") ?? ""), hours }
-          : { role, guest: false },
-      );
+      const result = await boardApi("invite", {
+        role,
+        guest: true,
+        name: String(fields.get("name") ?? ""),
+        hours,
+      });
       setInvite(result);
       load();
     } catch (e) {
@@ -100,95 +127,94 @@ function Share({ close }: { close: () => void }) {
           }}
         >
           <option value="guest">Guest · no sign-in</option>
-          <option value="account">Account member</option>
+          <option value="account">Co-interviewer</option>
         </select>
       </label>
-      <p>
-        The one-time key expires in 24 hours.{" "}
-        {guest
-          ? "Access starts on first use. Guests can rejoin in the same browser."
-          : "Members sign in with Google."}
-      </p>
-      {!guest && (
-        <label>
-          Board ID
-          <input readOnly value={boardId} onFocus={(e) => e.target.select()} />
-        </label>
-      )}
-      <form onSubmit={send} onChange={() => setInvite(undefined)}>
-        {guest && (
-          <div className="row">
-            <label className="grow">
-              Guest name
-              <input name="name" required maxLength={40} disabled={busy} />
-            </label>
-            <label style={{ width: 110 }}>
-              Hours
-              <input
-                name="hours"
-                type="number"
-                min={1}
-                max={24}
-                required
-                defaultValue={2}
+      {!guest ? (
+        <CoInterviewers people={people} refresh={load} />
+      ) : (
+        <>
+          <p>
+            The one-time key expires in 24 hours. Access starts on first use.
+            Guests can rejoin in the same browser.
+          </p>
+          <form onSubmit={send} onChange={() => setInvite(undefined)}>
+            <div className="row">
+              <label className="grow">
+                Guest name
+                <input name="name" required maxLength={40} disabled={busy} />
+              </label>
+              <label style={{ width: 110 }}>
+                Hours
+                <input
+                  name="hours"
+                  type="number"
+                  min={1}
+                  max={24}
+                  required
+                  defaultValue={2}
+                  disabled={busy}
+                />
+              </label>
+            </div>
+            <div className="row" style={{ marginTop: 16 }}>
+              <select
+                className="grow"
+                name="role"
+                aria-label="Permission"
                 disabled={busy}
-              />
-            </label>
-          </div>
-        )}
-        <div className="row" style={{ marginTop: 16 }}>
-          <select
-            className="grow"
-            name="role"
-            aria-label="Permission"
-            disabled={busy}
-            key={String(guest)}
-            defaultValue={guest ? "editor" : "viewer"}
-          >
-            <option value="viewer">Viewer</option>
-            <option value="editor">Editor</option>
-          </select>
-          <button disabled={busy} className="primary">
-            Generate access key
-          </button>
-        </div>
-      </form>
-      {invite && (
-        <div className="notice">
-          <strong>{invite.name} · Shown once</strong>
-          <label>
-            Board link
-            <input readOnly value={link} onFocus={(e) => e.target.select()} />
-          </label>
-          <label>
-            Access key
-            <input
-              readOnly
-              className="invite-code"
-              value={invite.code}
-              onFocus={(e) => e.target.select()}
-            />
-          </label>
-          <button
-            className="primary full"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(
-                  "Join my ShareDraw board\n" +
-                    link +
-                    "\nAccess key: " +
-                    invite.code,
-                );
-                setCopied(true);
-              } catch {
-                setError("Select the link and key to copy them manually.");
-              }
-            }}
-          >
-            {copied ? <Check /> : <Copy />}
-            {copied ? "Copied" : "Copy link and key"}
-          </button>
-        </div>
+                defaultValue="editor"
+              >
+                <option value="viewer">Viewer</option>
+                <option value="editor">Editor</option>
+              </select>
+              <button disabled={busy} className="primary">
+                Generate access key
+              </button>
+            </div>
+          </form>
+          {invite && (
+            <div className="notice">
+              <strong>{invite.name} · Shown once</strong>
+              <label>
+                Board link
+                <input
+                  readOnly
+                  value={link}
+                  onFocus={(e) => e.target.select()}
+                />
+              </label>
+              <label>
+                Access key
+                <input
+                  readOnly
+                  className="invite-code"
+                  value={invite.code}
+                  onFocus={(e) => e.target.select()}
+                />
+              </label>
+              <button
+                className="primary full"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(
+                      "Join my ShareDraw board\n" +
+                        link +
+                        "\nAccess key: " +
+                        invite.code,
+                    );
+                    setCopied(true);
+                  } catch {
+                    setError("Select the link and key to copy them manually.");
+                  }
+                }}
+              >
+                {copied ? <Check /> : <Copy />}
+                {copied ? "Copied" : "Copy link and key"}
+              </button>
+            </div>
+          )}
+        </>
       )}
       {error && <p role="alert">{error}</p>}
       <h3>Board access</h3>
@@ -197,6 +223,14 @@ function Share({ close }: { close: () => void }) {
           <span className="grow">
             {p.name}
             {p.pending && <small>Pending</small>}
+            {p.pending && p.email && (
+              <button disabled={busy} onClick={() => resend(p)}>
+                Resend
+              </button>
+            )}
+            {p.pending && p.email === resent && (
+              <small role="status">Invitation resent</small>
+            )}
             {p.guestUntil && (
               <small>
                 Until{" "}
@@ -220,6 +254,7 @@ function Share({ close }: { close: () => void }) {
                 <option value="editor">Editor</option>
               </select>
               <button
+                disabled={busy}
                 title="Remove access"
                 onClick={() => access(p.id, "remove")}
               >
@@ -256,7 +291,7 @@ const components = [
 export default function Room() {
   const [editor, setEditor] = useState<ExcalidrawImperativeAPI | null>(null),
     [open, setOpen] = useState(innerWidth > 760),
-    [share, setShare] = useState(false),
+    [share, setShare] = useState(returningFromGmail),
     [shots, setShots] = useState<Snapshot[]>([]),
     [formats, setFormats] = useState(false);
   const { info, peers, status, failure, sendPointer, warning, setWarning } =

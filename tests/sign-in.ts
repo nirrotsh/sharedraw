@@ -11,6 +11,8 @@ export function callback(
     "code",
     JSON.stringify({
       ...identity,
+      hd: "example.com",
+      gmail: auth.searchParams.get("scope")?.includes("gmail.send"),
       sub: identity.email,
       nonce: auth.searchParams.get("nonce"),
     }),

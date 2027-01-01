@@ -22,14 +22,21 @@ export type CreateBoard = {
 };
 export type Created = { id: string };
 export type Requests = {
+  invitations: [];
+  sharing: [];
+  forget: [body: { email: string }];
+  disconnect: [body: Empty];
   me: [];
   boards: [];
   claim: [body: { key: string }];
   "auth/sign-in/social": [body: { callbackURL: string }];
+  "auth/link-social": [body: { callbackURL: string }];
   "auth/sign-out": [body: Empty];
 };
 type RoleChoice = "editor" | "viewer";
 export type RoomRequests = {
+  mail: { email: string; role: RoleChoice; resend?: string };
+  respond: { id: string; accept: boolean };
   join: { code: string };
   member: { lookupOnly?: boolean };
   renew: { peer: string };
@@ -68,13 +75,25 @@ export type BoardEntry = Omit<Board, "expires"> & {
   expires: number | null;
 };
 export type Results = {
+  invitations: {
+    id: string;
+    board: string;
+    sender: string;
+    role: RoleChoice;
+  }[];
+  sharing: { connected: boolean; email: string; recent: string[] };
+  forget: Success;
+  disconnect: Success;
   me: Account;
   boards: BoardEntry[];
   claim: ClaimResult;
   "auth/sign-in/social": { url: string };
+  "auth/link-social": { url: string };
   "auth/sign-out": unknown;
 };
 export type RoomResults<Element> = {
+  mail: Success;
+  respond: Success;
   join: Success;
   renew: Success;
   check: Success;

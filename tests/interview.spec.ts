@@ -18,15 +18,82 @@ async function login(
   return identity;
 }
 async function invite(page: Page, role: string) {
-  await page.getByRole("button", { name: "Share" }).click();
-  await page.getByLabel("Invite as").selectOption("account");
-  await page.getByLabel("Permission").selectOption(role);
-  await page.getByText("Generate access key").click();
-  const url = await page.getByLabel("Board link").inputValue();
-  const code = await page.getByLabel("Access key").inputValue();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  // Legacy keys are still redeemable for boards shared before the update.
+  const url = page.url();
+  const response = await page.request.post(
+    "/api/boards/" + new URL(url).pathname.split("/")[2] + "/invite",
+    { headers: { Origin: new URL(url).origin }, data: { role } },
+  );
+  expect(response.ok()).toBeTruthy();
+  const { code } = await response.json();
   return { url, code };
 }
+test("connect Gmail and invite a co-interviewer already signed in", async ({
+  browser,
+  page,
+}) => {
+  const owner = await login(page);
+  await page.getByLabel("Board title").fill("Interview");
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  const colleague = await browser.newPage();
+  const person = await login(colleague, "Alex");
+  await colleague.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Share" }).click();
+  await page.getByLabel("Invite as").selectOption("account");
+  await page.route("https://accounts.google.com/**", (route) => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get("scope")).toContain("gmail.send");
+    expect(url.searchParams.get("access_type")).toBe("offline");
+    return route.fulfill({
+      status: 302,
+      headers: { Location: callback(url.href, owner) },
+    });
+  });
+  await page.getByText("Connect Gmail", { exact: true }).click();
+  await page.getByLabel("Email address").fill(person.email);
+  await page.getByText("Send invite").click();
+  await expect(page.getByText(/Invitation sent to/)).toBeVisible();
+  await colleague.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await colleague.getByText("Accept & join").click();
+  await ready(colleague, "editor");
+  await colleague.close();
+  // A second recipient opens the emailed link before signing in.
+  const offline = { name: "Sam", email: crypto.randomUUID() + "@example.com" };
+  await page.getByLabel("Email address").fill(offline.email);
+  await page.getByText("Send invite").click();
+  await expect(
+    page.getByText("Invitation sent to " + offline.email),
+  ).toBeVisible();
+  const board = new URL(page.url());
+  const people = await page.request.get(
+    "/api/boards/" + board.pathname.split("/")[2] + "/people",
+  );
+  const { id } = (await people.json()).people.find(
+    (p: { email: string }) => p.email === offline.email,
+  );
+  const recipient = await browser.newPage();
+  await recipient.goto(board.pathname + "?invitation=" + id);
+  await signIn(recipient, offline);
+  await recipient.locator(".card").getByText("Accept & join").click();
+  await ready(recipient, "editor");
+  await recipient.close();
+  await page.goto("/");
+  await page.getByRole("button", { name: "New board" }).click();
+  await page.getByLabel("Board title").fill("Next interview");
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  await page.getByRole("button", { name: "Share" }).click();
+  await page.getByLabel("Invite as").selectOption("account");
+  await page
+    .locator(".person")
+    .filter({ hasText: person.email })
+    .getByText("Invite", { exact: true })
+    .click();
+  await expect(
+    page.getByText("Invitation sent to " + person.email),
+  ).toBeVisible();
+});
 async function ready(page: Page, role: string) {
   await expect(page.locator(".role")).toHaveText(role);
   await expect(page.locator(".status")).toHaveText("Live");

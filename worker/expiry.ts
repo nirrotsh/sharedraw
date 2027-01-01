@@ -7,6 +7,7 @@ export async function sweepDirectory(db: D1Database, now: number) {
     )
     .bind(now)
     .run();
+  await db.prepare("DELETE FROM invitations WHERE expires<=?").bind(now).run();
   await db
     .prepare("DELETE FROM otp_delivery WHERE last_send <= ?")
     .bind(now - 900000)

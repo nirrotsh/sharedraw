@@ -20,6 +20,7 @@ export interface Person {
   name: string;
   id: string;
   role: Role;
+  email?: string;
   pending: boolean;
   guestUntil?: number;
 }

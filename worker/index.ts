@@ -13,6 +13,7 @@ import { hash, displayName } from "./access";
 import { authentication, googleEnabled, handleAuth } from "./auth";
 import { failure, readBody } from "./http";
 import { sweepDirectory } from "./expiry";
+import { sharing, mail, decision, hosted } from "./invitations";
 import { Room } from "./room";
 import { boardIdPattern } from "../src/shared";
 export { Room };
@@ -139,6 +140,15 @@ async function route(
       name,
       until: session.session.expiresAt.getTime(),
     };
+    if (
+      [
+        "/api/sharing",
+        "/api/invitations",
+        "/api/forget",
+        "/api/disconnect",
+      ].includes(path)
+    )
+      return sharing(env, user, path, post, body);
     if (post && path === "/api/claim") return claimBoards(env, body.key, actor);
     if (path === "/api/boards") {
       if (!post) return listBoards(env, user.id);
@@ -232,9 +242,37 @@ async function route(
   }
   if (!user || !session) return failure("Sign in first.", 401);
   const owner = board.owner === user.id;
+  if (action === "mail")
+    return owner
+      ? mail(env, user, id, body, request.headers)
+      : failure("Owner access required.", 403);
+  if (action === "respond") {
+    const response = decision.safeParse(body);
+    if (!response.success || !(await hosted(env, user)))
+      return failure("Use the access key sent to your email.", 403);
+    const result = await room.redeem(
+      null,
+      name,
+      user.id,
+      board.owner,
+      undefined,
+      user.email,
+      response.data,
+    );
+    return result.error
+      ? failure(result.error, 403)
+      : Response.json({ ok: true });
+  }
   if (action === "join") {
     if (owner) return failure("You already own this board.", 409);
-    const result = await room.redeem(body.code, name, user.id, board.owner);
+    const result = await room.redeem(
+      body.code,
+      name,
+      user.id,
+      board.owner,
+      undefined,
+      user.email,
+    );
     return result.error
       ? failure(result.error, 403)
       : Response.json({ ok: true } satisfies RoomResults<never>["join"]);

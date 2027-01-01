@@ -271,9 +271,10 @@ export default {
 test("verified accounts, board permissions and room cleanup", async (t) => {
   const origin = "https://board.example.com";
   const key = randomBytes(32).toString("hex");
+  const messages = [];
   const mf = new Miniflare(
     convertV4MiniflareOptions({
-      outboundService: mockGoogle(),
+      outboundService: mockGoogle(messages),
       modules: [
         { type: "ESModule", path: "harness.js", contents: harness },
         {
@@ -377,7 +378,7 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     "sign-up/email",
     "request-password-reset",
     "reset-password",
-    "link-social",
+
     "host",
   ]) {
     assert.equal((await post("auth/" + route, {})).status, 404, route);
@@ -395,13 +396,21 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       .getSetCookie()
       .map((c) => c.split(";")[0])
       .join("; ");
-  const google = async (name, verified = true) => {
-    const start = await post("auth/sign-in/social", {
-      callbackURL: "/board/return",
-    });
+  assert.equal((await post("auth/link-social", {})).status, 401);
+  const google = async (name, verified = true, gmail = false) => {
+    const session = gmail ? await google(name) : "";
+    const start = await post(
+      gmail ? "auth/link-social" : "auth/sign-in/social",
+      {
+        callbackURL: "/board/return",
+      },
+      session,
+    );
     const url = new URL((await start.json()).url);
     assert.equal(url.hostname, "accounts.google.com");
     const identity = {
+      gmail,
+      hd: "example.com",
       sub: name,
       email_verified: verified,
       email: name + "@example.com",
@@ -413,7 +422,7 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     callback.searchParams.set("code", JSON.stringify(identity));
     const response = await mf.dispatchFetch(callback.href, {
       redirect: "manual",
-      headers: { Cookie: cookies(start) },
+      headers: { Cookie: cookies(start) + (session ? "; " + session : "") },
     });
     assert.equal(response.status, 302);
     if (!verified) return cookies(response);
@@ -422,6 +431,7 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       "/board/return",
       response.headers.get("location"),
     );
+    if (gmail) return session;
     const cookie = response.headers
       .getSetCookie()
       .find((value) => value.includes("session_token"));
@@ -473,6 +483,94 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     }
     assert.fail("guest budget never enforced");
   });
+  await t.test(
+    "Workspace invitation delivery, recipient binding, resend, decline and acceptance",
+    async () => {
+      const sender = await google("Sender", true, true),
+        other = await google("Other");
+      const settings = async () => (await get("sharing", sender)).json();
+      assert.equal((await settings()).connected, true);
+      const { id } = await (
+        await post("boards", { title: "Confidential" }, sender)
+      ).json();
+      const path = "boards/" + id + "/";
+      const send = (resend) =>
+        post(
+          path + "mail",
+          { email: "Recipient@example.com", role: "editor", resend },
+          sender,
+        );
+      assert.equal((await send()).status, 200);
+      const recipient = await google("Recipient");
+      const inbox = async () => (await get("invitations", recipient)).json();
+      const [first] = await inbox();
+      assert.equal(first.board, id);
+      assert.match(
+        messages[0],
+        /From: sender@example.com\r\nTo: recipient@example.com/,
+      );
+      assert.ok(messages[0].includes("?invitation=" + first.id));
+      assert.ok(!messages[0].includes("Confidential"));
+      const code = messages[0].match(/Access key: ([A-Z0-9-]+)/)[1];
+      assert.equal((await post(path + "join", { code }, other)).status, 403);
+      const decide = (id, accept, who = recipient) =>
+        post(path + "respond", { id, accept }, who);
+      assert.equal((await decide(first.id, true, other)).status, 403);
+      assert.equal((await send(first.id)).status, 200);
+      assert.equal(
+        (await post(path + "join", { code }, recipient)).status,
+        403,
+      );
+      assert.equal((await decide((await inbox())[0].id, false)).status, 200);
+      assert.deepEqual(await inbox(), []);
+      assert.equal((await send()).status, 200);
+      assert.equal((await decide((await inbox())[0].id, true)).status, 200);
+      assert.deepEqual(await inbox(), []);
+      assert.deepEqual((await settings()).recent, ["recipient@example.com"]);
+      assert.equal((await send()).status, 400);
+      const inviteOther = () =>
+        post(
+          path + "mail",
+          { email: "other@example.com", role: "viewer" },
+          sender,
+        );
+      assert.equal((await inviteOther()).status, 200);
+      const [pending] = await (await get("invitations", other)).json();
+      await post(path + "access", { id: pending.id, role: "remove" }, sender);
+      assert.equal((await decide(pending.id, true, other)).status, 403);
+      assert.equal((await inviteOther()).status, 200);
+      const key = messages.at(-1).match(/Access key: ([A-Z0-9-]+)/)[1];
+      assert.equal(
+        (await post(path + "join", { code: key }, other)).status,
+        200,
+      );
+      assert.equal(
+        (await post(path + "join", { code: key }, other)).status,
+        403,
+      );
+      await post("forget", { email: "other@example.com" }, sender);
+      await post("forget", { email: "recipient@example.com" }, sender);
+      assert.deepEqual((await settings()).recent, []);
+      assert.equal(
+        (
+          await post(
+            path + "mail",
+            { email: "fail@example.com", role: "editor" },
+            sender,
+          )
+        ).status,
+        502,
+      );
+      await post(path + "end", {}, sender);
+      assert.deepEqual(
+        await (await get("invitations", await google("Fail"))).json(),
+        [],
+      );
+      await post("disconnect", {}, sender);
+      assert.equal((await settings()).connected, false);
+      await post(path + "delete", {}, sender);
+    },
+  );
   const owner = await google("Nir");
   assert.equal((await (await get("me", owner)).json()).user.name, "Nir");
   const editor = await google("Alex");
