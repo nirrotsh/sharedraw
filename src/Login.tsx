@@ -15,7 +15,7 @@ export function Login({ configured }: { configured: boolean }) {
     setError("");
     try {
       const { url } = await api("auth/sign-in/social", {
-        callbackURL: location.pathname,
+        callbackURL: location.pathname + location.search,
       });
       location.assign(url);
     } catch (e) {

@@ -156,6 +156,14 @@ export class Room extends DurableObject<Env> {
               "DELETE FROM board_members WHERE board_id=? AND user_id NOT IN (SELECT value FROM json_each(?))",
             )
             .bind(s.board.id, JSON.stringify(members.map((g) => g.user))),
+          db.prepare("DELETE FROM invitations WHERE board=?").bind(s.board.id),
+          ...s.grants
+            .filter((g) => g.email && !g.user && active(g, now))
+            .map((g) =>
+              db
+                .prepare("INSERT INTO invitations VALUES(?,?,?,?,?)")
+                .bind(g.id, s.board.id, g.email!, g.role, g.expires!),
+            ),
           ...members.map((g) =>
             db
               .prepare(
@@ -216,19 +224,26 @@ export class Room extends DurableObject<Env> {
     user: string,
     owner: string,
     guestId?: string,
+    email?: string,
+    response?: { id: string; accept: boolean },
   ): Promise<{ error?: string }> {
     const name = displayName(display);
     if (!guestId && !name)
       return { error: "Enter a name of up to 40 characters." };
     const normalized = normalizeCode(code);
-    if (!/^[A-HJ-NP-Z2-9]{12}$/.test(normalized))
+    if (!response && !/^[A-HJ-NP-Z2-9]{12}$/.test(normalized))
       return { error: "Check your invitation code." };
     const digest = await hash(normalized);
     // Read, consume and persist the grant without yielding to a concurrent join.
     const s = this.state(),
       now = Date.now();
     const grant = s?.grants.find(
-      (g) => g.digest === digest && !g.user && (g.expires ?? 0) > now,
+      (g) =>
+        (response
+          ? !!email && g.email === email && g.id === response.id
+          : g.digest === digest && (!g.email || g.email === email)) &&
+        !g.user &&
+        (g.expires ?? 0) > now,
     );
     if (
       !s ||
@@ -242,6 +257,11 @@ export class Room extends DurableObject<Env> {
         error:
           "This code is invalid, expired or already used. Ask the owner for a new one.",
       };
+    if (response && !response.accept) {
+      s.grants = s.grants.filter((g) => g !== grant);
+      await this.updateDirectory(s);
+      return {};
+    }
     if (s.grants.some((g) => g.user === user))
       return { error: "You already have access." };
     if (!grant.guestHours) grant.name = availableName(s.grants, name, now);
@@ -257,8 +277,54 @@ export class Room extends DurableObject<Env> {
       return {};
     }
     delete grant.expires;
+    if (grant.email) {
+      this.ctx.waitUntil(
+        this.env.DB.prepare(
+          "INSERT INTO recent_interviewers VALUES(?,?,?) ON CONFLICT(owner,email) DO UPDATE SET accepted=excluded.accepted",
+        )
+          .bind(owner, grant.email, now)
+          .run()
+          .catch(() => console.warn("Recent interviewer unavailable")),
+      );
+    }
     await this.updateDirectory(s);
     return {};
+  }
+  async emailInvite(
+    owner: string,
+    email: string,
+    role: "viewer" | "editor",
+    resend?: string,
+  ) {
+    const secret = inviteCode(),
+      digest = await hash(secret);
+    const s = this.state(),
+      now = Date.now();
+    if (
+      !s ||
+      s.board.expires <= now ||
+      s.brief.closed ||
+      !s.grants.some((g) => g.role === "host" && g.user === owner)
+    )
+      return { error: "Open an active board you own." };
+    s.grants = s.grants.filter((g) => active(g, now));
+    const existing = s.grants.find((g) => g.email === email);
+    if (existing?.user) return { error: "Already has access." };
+    if (resend ? existing?.id !== resend : !!existing)
+      return { error: "Check pending invitations before sending again." };
+    if (existing) s.grants = s.grants.filter((g) => g !== existing);
+    if (s.grants.length >= 32) return { error: "Room is full." };
+    const id = crypto.randomUUID();
+    s.grants.push({
+      id,
+      email,
+      name: email,
+      role: existing?.role ?? role,
+      digest,
+      expires: Math.min(now + day, s.board.expires),
+    });
+    await this.updateDirectory(s);
+    return { code: secret.match(/.{4}/g)!.join("-"), id };
   }
   async fetch(req: Request) {
     const actor: Actor = JSON.parse(
@@ -396,6 +462,7 @@ export class Room extends DurableObject<Env> {
         id: g.id,
         name: participantLabel(g.name, !!g.guestHours),
         role: g.role,
+        email: g.email,
         pending: !g.user,
         guestUntil: g.guestHours && g.user ? g.expires : undefined,
       }));
@@ -456,7 +523,8 @@ export class Room extends DurableObject<Env> {
       if (target.user) {
         this.disconnect(target.user, role === "remove" ? 4003 : 4001);
       }
-      if (target.user && !target.guestHours) await this.updateDirectory(s);
+      if (target.email || (target.user && !target.guestHours))
+        await this.updateDirectory(s);
       else this.save(s);
       return Response.json({ ok: true } satisfies RoomResults<never>["access"]);
     }
