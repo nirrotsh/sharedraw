@@ -12,6 +12,7 @@ import {
   completeDeletion,
   type ClaimOutcome,
 } from "./lifecycle";
+import { votingDiagram } from "./votingDiagram";
 import type { BoardInput } from "./validation";
 import type { Env } from "./index";
 
@@ -97,10 +98,14 @@ export async function createBoard(env: Env, actor: Owner, body: BoardInput) {
         .bind(body.sourceId, actor.id, created)
         .first<string>("id");
       if (!source) return boardFailure("unavailable");
-      exercise = await env.ROOMS.getByName(source).exercise(actor.id);
+      exercise = await env.ROOMS.getByName(source).exercise(
+        actor.id,
+        body.includeDrawing === true,
+      );
       if (!exercise) return boardFailure("unavailable");
     } else {
       exercise = {
+        elements: body.drawing === "eurovision" ? votingDiagram(created) : [],
         prompt: body.prompt ?? "",
         tasks: (body.tasks ?? "")
           .split("\n")
@@ -121,6 +126,7 @@ export async function createBoard(env: Env, actor: Owner, body: BoardInput) {
       actor,
       exercise.prompt,
       exercise.tasks,
+      exercise.elements,
     );
     const ready = await env.DB.prepare(
       "UPDATE boards SET lifecycle='active' WHERE id=? AND lifecycle='creating'",

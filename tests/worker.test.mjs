@@ -1039,6 +1039,20 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     await post(shortPath + "invite", { role: "viewer" }, owner)
   ).json();
   assert.equal((await post(shortPath + "join", fresh, editor)).status, 200);
+  assert.equal(
+    (
+      await post(
+        "boards",
+        {
+          title: "Unauthorized template",
+          sourceId: temporary.id,
+          includeDrawing: true,
+        },
+        editor,
+      )
+    ).status,
+    404,
+  );
   assert.equal((await post(shortPath + "end", {}, owner)).status, 200);
   assert.deepEqual(await boards(editor), []);
   assert.equal((await boards(owner))[0].closed, true);

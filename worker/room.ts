@@ -81,25 +81,42 @@ export class Room extends DurableObject<Env> {
   interviewClosed() {
     return this.state()?.brief.closed ?? null;
   }
-  exercise(owner: string) {
+  exercise(owner: string, includeDrawing = false) {
     const s = this.state();
     if (
-      !s?.brief.closed ||
+      !s ||
+      (!includeDrawing && !s.brief.closed) ||
       s.board.expires <= Date.now() ||
       !s.grants.some((g) => g.role === "host" && g.user === owner)
     )
       return null;
-    return { prompt: s.brief.prompt, tasks: s.brief.tasks };
+    return {
+      prompt: s.brief.prompt,
+      tasks: s.brief.tasks,
+      elements: includeDrawing
+        ? this.scene.ordered().filter((e) => !e.isDeleted)
+        : [],
+    };
   }
   async initialize(
     board: Board,
     owner: Actor & { name: string },
     prompt: string,
     tasks: string[],
+    elements: Shape[] = [],
   ) {
     if (this.state()) throw Error("Board exists");
     this.createTables();
     this.initialized = true;
+    if (elements.length)
+      this.ctx.storage.transactionSync(() => {
+        for (const element of elements)
+          this.sql.exec(
+            "INSERT INTO shapes VALUES(?,?)",
+            element.id,
+            JSON.stringify(element),
+          );
+      });
     this.save({
       board,
       brief: {

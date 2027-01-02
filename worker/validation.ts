@@ -12,9 +12,13 @@ const boardOptions = z.strictObject({
   temporary: z.boolean().optional(),
 });
 export const boardInput = z.union([
-  boardOptions.extend({ sourceId: z.string().regex(boardIdPattern) }),
+  boardOptions.extend({
+    sourceId: z.string().regex(boardIdPattern),
+    includeDrawing: z.boolean().optional(),
+  }),
   boardOptions.extend({
     prompt: z.string().max(2000).optional(),
+    drawing: z.literal("eurovision").optional(),
     tasks: z.string().max(1500).optional(),
   }),
 ]);

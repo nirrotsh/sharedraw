@@ -252,8 +252,13 @@
   dialog::backdrop {
     background: #172e2655;
   }
+  .examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+  }
   .example {
-    float: right;
     padding-block: 0;
   }
   .home {
@@ -305,6 +310,12 @@
   }
   .board-grid .badge {
     flex-shrink: 0;
+  }
+  .use-template {
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 12px 12px;
+    color: var(--green);
+    padding: 12px 22px;
   }
   .board-actions {
     position: absolute;
