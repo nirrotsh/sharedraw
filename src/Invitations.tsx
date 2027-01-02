@@ -1,3 +1,4 @@
+import { watchInbox } from "./inbox";
 import { useEffect, useRef, useState } from "react";
 import { api, boardApi, boardId, confirmAccessAfterError } from "./api";
 import type { Results } from "./contracts";
@@ -165,31 +166,44 @@ export function Invitations({ target }: { target?: string }) {
   const revision = useRef(0);
   useEffect(() => {
     let stopped = false;
-    let polling = false;
-    async function poll() {
-      if (polling) return;
-      polling = true;
+    let loading = false;
+    let queued = false;
+    let timer: number;
+    async function refresh() {
+      if (loading) {
+        queued = true;
+        return;
+      }
+      clearTimeout(timer);
+      loading = true;
       const started = revision.current;
       try {
         const list = await api("invitations");
         if (!stopped && started === revision.current) {
           setItems(list);
           setInbox("ready");
+          const expiry = Math.min(...list.map((item) => item.expiresInMs));
+          if (Number.isFinite(expiry))
+            timer = window.setTimeout(refresh, Math.max(1000, expiry));
         }
       } catch {
-        if (!stopped && started === revision.current) setInbox("failed");
+        if (!stopped) {
+          if (started === revision.current) setInbox("failed");
+          timer = window.setTimeout(refresh, 10000);
+        }
       } finally {
-        polling = false;
+        loading = false;
+        if (queued && !stopped) {
+          queued = false;
+          void refresh();
+        }
       }
     }
-    const refresh = () => void poll();
-    refresh();
-    const timer = setInterval(refresh, 10000);
-    window.addEventListener("focus", refresh);
+    const unsubscribe = watchInbox(() => void refresh());
     return () => {
       stopped = true;
-      clearInterval(timer);
-      window.removeEventListener("focus", refresh);
+      clearTimeout(timer);
+      unsubscribe();
     };
   }, []);
   const item = target

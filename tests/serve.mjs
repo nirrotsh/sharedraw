@@ -27,7 +27,10 @@ const mf = new Miniflare(
       assetConfig: { not_found_handling: "single-page-application" },
     },
     d1Databases: ["DB"],
-    durableObjects: { ROOMS: { className: "Room", useSQLite: true } },
+    durableObjects: {
+      INBOXES: { className: "Inbox", useSQLite: true },
+      ROOMS: { className: "Room", useSQLite: true },
+    },
     ratelimits: {
       BOARD_LIMIT: { namespace_id: "8318", simple: { limit: 120, period: 60 } },
       AUTH_LIMIT: { namespace_id: "8317", simple: { limit: 30, period: 60 } },

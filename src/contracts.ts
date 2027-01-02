@@ -78,6 +78,7 @@ export type Results = {
     id: string;
     board: string;
     sender: string;
+    expiresInMs: number;
     role: RoleChoice;
   }[];
   sharing: { connected: boolean; email: string; recent: string[] };

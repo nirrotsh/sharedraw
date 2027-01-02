@@ -8,6 +8,7 @@ import { createHash, randomBytes } from "node:crypto";
 // The harness is loaded only into an isolated Miniflare instance. It invokes
 // the actual alarm and scheduled handlers, with no test routes in the bundle.
 const harness = `
+export {Inbox} from "./index.js";
 import worker, {Room} from "./index.js";
 export class LocalRoom extends Room {
  async exerciseRetention(){
@@ -293,7 +294,10 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
         BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
       },
       d1Databases: ["DB"],
-      durableObjects: { ROOMS: { className: "LocalRoom", useSQLite: true } },
+      durableObjects: {
+        INBOXES: { className: "Inbox", useSQLite: true },
+        ROOMS: { className: "LocalRoom", useSQLite: true },
+      },
       ratelimits: {
         BOARD_LIMIT: {
           namespace_id: "8318",
@@ -513,8 +517,21 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
           { email: "Recipient@example.com", role: "editor", resend },
           sender,
         );
-      assert.equal((await send()).status, 200);
       const recipient = await google("Recipient");
+      const subscribe = (Cookie, Origin = origin) =>
+        mf.dispatchFetch(origin + "/api/invitations/live", {
+          headers: { Upgrade: "websocket", Origin, Cookie },
+        });
+      assert.equal((await subscribe("")).status, 401);
+      assert.equal(
+        (await subscribe(recipient, "https://other.example")).status,
+        403,
+      );
+      const live = (await subscribe(recipient)).webSocket;
+      const updates = [];
+      live.addEventListener("message", (event) => updates.push(event.data));
+      live.accept();
+      assert.equal((await send()).status, 200);
       const inbox = async () => (await get("invitations", recipient)).json();
       const [first] = await inbox();
       assert.equal(first.board, id);
@@ -540,6 +557,8 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
       assert.equal((await decide((await inbox())[0].id, true)).status, 200);
       assert.deepEqual(await inbox(), []);
       assert.deepEqual((await settings()).recent, ["recipient@example.com"]);
+      assert.deepEqual(updates, Array(5).fill("changed"));
+      live.close();
       assert.equal((await send()).status, 400);
       const inviteOther = () =>
         post(

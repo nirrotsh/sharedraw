@@ -62,10 +62,10 @@ export async function sharing(
     if (!(await hosted(env, user))) return Response.json([]);
     const { results } = await db
       .prepare(
-        `SELECT i.id,i.board,i.role,u.name AS sender FROM invitations i
-      JOIN boards b ON b.id=i.board JOIN user u ON u.id=b.owner WHERE i.email=? AND i.expires>? AND b.lifecycle='active' AND b.expires>? ORDER BY i.expires DESC`,
+        `SELECT i.id,i.board,i.role,i.expires-?1 AS expiresInMs,u.name AS sender FROM invitations i
+      JOIN boards b ON b.id=i.board JOIN user u ON u.id=b.owner WHERE i.email=?2 AND i.expires>?1 AND b.lifecycle='active' AND b.expires>?1 ORDER BY i.expires DESC`,
       )
-      .bind(user.email, Date.now(), Date.now())
+      .bind(Date.now(), user.email)
       .all();
     return Response.json(results);
   }

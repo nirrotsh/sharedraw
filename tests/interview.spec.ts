@@ -55,7 +55,25 @@ test("pending invitations leave owner controls accessible on desktop and mobile"
     await page.getByTitle("Toggle interview panel").click({ trial: true });
   }
 });
-test("a delayed inbox poll cannot restore a declined invitation", async ({
+test("an idle inbox stays connected without polling", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/invitations")) reads++;
+  });
+  const connected = page.waitForEvent("websocket", (socket) =>
+    socket.url().endsWith("/api/invitations/live"),
+  );
+  await login(page);
+  const socket = await connected;
+  await expect.poll(() => reads).toBe(1);
+  const pong = socket.waitForEvent("framereceived");
+  await page.clock.fastForward(31000);
+  expect((await pong).payload).toBe('{"type":"pong"}');
+  expect(reads).toBe(1);
+});
+
+test("a delayed inbox refresh cannot restore a declined invitation", async ({
   page,
 }) => {
   await login(page);
@@ -181,7 +199,6 @@ test("Gmail invitations survive sign-out and sign-in without reconnecting", asyn
   await page.getByLabel("Email address").fill(person.email);
   await page.getByText("Send invite").click();
   await expect(page.getByText(/Invitation sent to/)).toBeVisible();
-  await colleague.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(colleague.getByLabel("Dismiss invitation")).toBeVisible();
   await colleague.getByTitle("Sign out").click({ trial: true });
   await colleague.getByLabel("Dismiss invitation").click();
@@ -557,7 +574,7 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
     window.WebSocket = class extends Native {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols);
-        if (!String(url).endsWith("/live")) return;
+        if (!String(url).includes("/api/boards/")) return;
         this.addEventListener("message", (event) => {
           const data = JSON.parse(event.data);
           if (data.type === "init") {
@@ -663,6 +680,7 @@ test("a viewer detects a silent connection and rejoins the latest scene", async 
     window.WebSocket = class extends Native {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols);
+        if (!String(url).includes("/api/boards/")) return;
         let silent = false;
         this.addEventListener("message", (event) => {
           const data = JSON.parse(event.data);
@@ -714,7 +732,7 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   let connections = 0,
     renewals = 0;
   page.on("websocket", (ws) => {
-    if (ws.url().endsWith("/live")) connections++;
+    if (ws.url().includes("/api/boards/")) connections++;
   });
   await page.route("**/renew", (route) =>
     route.fulfill({
