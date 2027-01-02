@@ -2,14 +2,22 @@
 
 ## Unreleased
 
-- Recover lost invitation acceptances, distinguish inbox failures from empty results, prevent stale invitation actions and index expiry cleanup.
+## 0.2.0 - 2027-01-02
 
-- Keep invitation alerts below the header, allow dismissal without declining and reopen sharing after Gmail consent only for owners of open interviews.
+### Interview boards
+
+- End an interview from **My boards** using the stop icon. Confirming permanently revokes shared access.
+- Use the overlapping squares icon to duplicate an interview you ended. The new board keeps the prompt and checklist topics and starts with a blank canvas, unchecked topics, a reset timer and no participants or snapshots.
+
+### Co-interviewer invitations
 
 - Invite co-interviewers by email through Gmail, respond in ShareDraw and reuse recent recipients.
+- Dismiss invitation alerts without declining. Alerts stay below the board controls. After Gmail consent, sharing reopens only for owners of open interviews.
+- Recover interrupted invitation acceptances, distinguish inbox errors from an empty inbox and prevent stale invitations from taking effect.
 
-- Limit board API traffic and WebSocket bytes and clean up expired guest access and invitations.
+### Reliability and maintenance
 
+- Limit board API traffic and WebSocket traffic. Clean up expired guest access and invitations using an index for invitation expiry.
 - Report board lifecycle failures with stable codes and identify the recovery step for pending claims and deletions.
 
 ## 0.1.2 - 2026-12-27
