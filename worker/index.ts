@@ -150,6 +150,7 @@ async function route(
       return env.INBOXES.getByName(user.email).fetch("https://inbox/live", {
         headers: {
           Upgrade: "websocket",
+          "X-Session": session.session.id,
           "X-Until": String(session.session.expiresAt.getTime()),
         },
       });

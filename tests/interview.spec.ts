@@ -76,6 +76,7 @@ test("an idle inbox stays connected without polling", async ({ page }) => {
 test("a delayed inbox refresh cannot restore a declined invitation", async ({
   page,
 }) => {
+  await page.clock.install();
   await login(page);
   await page.keyboard.press("Escape");
   const invitation = {
@@ -84,9 +85,19 @@ test("a delayed inbox refresh cannot restore a declined invitation", async ({
     sender: "Alex",
     role: "editor",
   };
-  await page.route("**/api/invitations", (route) =>
-    route.fulfill({ json: [invitation] }),
-  );
+  const next = {
+    ...invitation,
+    id: crypto.randomUUID(),
+    sender: "Taylor",
+    expiresInMs: 2000,
+  };
+  let reads = 0;
+  await page.route("**/api/invitations", (route) => {
+    reads++;
+    return route.fulfill({
+      json: reads === 1 ? [invitation] : reads === 2 ? [next] : [],
+    });
+  });
   await page.route("**/respond", (route) =>
     route.fulfill({ json: { ok: true } }),
   );
@@ -97,25 +108,47 @@ test("a delayed inbox refresh cannot restore a declined invitation", async ({
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/api/invitations", async (route) => {
-    await gate;
-    await route.fulfill({ json: [invitation] });
-  });
+  await page.route(
+    "**/api/invitations",
+    async (route) => {
+      await gate;
+      await route.fulfill({ json: [invitation] });
+    },
+    { times: 1 },
+  );
   const started = page.waitForRequest("**/api/invitations");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await started;
   await decline.click();
   await expect(decline).toHaveCount(0);
-  const received = page.waitForResponse("**/api/invitations");
   release();
-  await (await received).finished();
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
+  await expect(page.getByText(/Taylor invited you/)).toBeVisible();
+  await expect(page.getByText(/Alex invited you/)).toHaveCount(0);
+  await page.clock.fastForward(2100);
   await expect(decline).toHaveCount(0);
+});
+
+test("an unauthorized inbox stops retries and focus refreshes", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await login(page);
+  let reads = 0;
+  await page.route("**/api/invitations", (route) => {
+    reads++;
+    return route.fulfill({ status: 401, json: { error: "Sign in first." } });
+  });
+  await page.route("**/member", (route) =>
+    route.fulfill({ json: { member: false } }),
+  );
+  await page.goto(
+    "/board/" + crypto.randomUUID() + "?invitation=" + crypto.randomUUID(),
+  );
+  await expect(page.getByText(/Reload and sign in/)).toBeVisible();
+  await page.clock.fastForward(65000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForLoadState("networkidle");
+  expect(reads).toBe(1);
 });
 
 test("resend locks pending controls until the replacement ID is loaded", async ({

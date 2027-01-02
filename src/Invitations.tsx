@@ -1,6 +1,12 @@
 import { watchInbox } from "./inbox";
 import { useEffect, useRef, useState } from "react";
-import { api, boardApi, boardId, confirmAccessAfterError } from "./api";
+import {
+  ApiError,
+  api,
+  boardApi,
+  boardId,
+  confirmAccessAfterError,
+} from "./api";
 import type { Results } from "./contracts";
 import { Join } from "./Join";
 import type { Person } from "./shared";
@@ -162,7 +168,9 @@ export function Invitations({ target }: { target?: string }) {
   const [items, setItems] = useState<Results["invitations"]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [inbox, setInbox] = useState<"loading" | "ready" | "failed">("loading");
+  const [inbox, setInbox] = useState<
+    "loading" | "ready" | "failed" | "unauthorized"
+  >("loading");
   const revision = useRef(0);
   useEffect(() => {
     let stopped = false;
@@ -186,14 +194,23 @@ export function Invitations({ target }: { target?: string }) {
           if (Number.isFinite(expiry))
             timer = window.setTimeout(refresh, Math.max(1000, expiry));
         }
-      } catch {
-        if (!stopped) {
+      } catch (error) {
+        if (
+          !stopped &&
+          error instanceof ApiError &&
+          [401, 403].includes(error.status)
+        ) {
+          stopped = true;
+          unsubscribe();
+          setItems([]);
+          setInbox("unauthorized");
+        } else if (!stopped) {
           if (started === revision.current) setInbox("failed");
           timer = window.setTimeout(refresh, 10000);
         }
       } finally {
         loading = false;
-        if (queued && !stopped) {
+        if (!stopped && (queued || started !== revision.current)) {
           queued = false;
           void refresh();
         }
@@ -212,6 +229,8 @@ export function Invitations({ target }: { target?: string }) {
   if (!item) {
     if (!target) return null;
     if (inbox === "loading") return <p>Checking invitation…</p>;
+    if (inbox === "unauthorized")
+      return <p>Reload and sign in to check this invitation.</p>;
     if (inbox === "failed")
       return (
         <>

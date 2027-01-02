@@ -143,8 +143,10 @@ export class Room extends DurableObject<Env> {
     const s = this.state();
     if (!s) return;
     // The directory already marks this board as deleting.
+    const now = Date.now();
     for (const grant of s.grants)
-      if (grant.email && !grant.user) this.notifyInbox(grant.email);
+      if (grant.email && !grant.user && active(grant, now))
+        this.notifyInbox(grant.email);
     s.board.expires = 0;
     this.save(s);
     await this.ctx.storage.setAlarm(Date.now());

@@ -47,19 +47,19 @@ export function watchInbox(refresh: () => void) {
     };
     current.onclose = ({ code }) => {
       if (code === 4003 && socket === current) {
-        clearTimeout(timer);
-        socket = undefined;
+        stop();
       } else disconnected();
     };
   }
 
   connect();
   window.addEventListener("focus", refresh);
-  return () => {
+  return stop;
+  function stop() {
     stopped = true;
     clearTimeout(timer);
     socket?.close();
     socket = undefined;
     window.removeEventListener("focus", refresh);
-  };
+  }
 }

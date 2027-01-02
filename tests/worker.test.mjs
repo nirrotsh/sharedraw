@@ -501,6 +501,30 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
     assert.fail("guest budget never enforced");
   });
   await t.test(
+    "revoked sessions free inbox capacity on the next upgrade",
+    async () => {
+      const first = await google("Capacity");
+      const second = await google("Capacity");
+      const connect = (Cookie) =>
+        mf.dispatchFetch(origin + "/api/invitations/live", {
+          headers: { Upgrade: "websocket", Origin: origin, Cookie },
+        });
+      const sockets = [];
+      for (let i = 0; i < 32; i++) {
+        const { webSocket } = await connect(first);
+        webSocket.accept();
+        sockets.push(webSocket);
+      }
+      assert.equal((await connect(second)).status, 429);
+      assert.equal((await post("auth/sign-out", {}, first)).status, 200);
+      const replacement = await connect(second);
+      assert.equal(replacement.status, 101);
+      replacement.webSocket.accept();
+      replacement.webSocket.close();
+      for (const socket of sockets) socket.close();
+    },
+  );
+  await t.test(
     "Workspace invitation delivery, recipient binding, resend, decline and acceptance",
     async () => {
       const sender = await google("Sender", true, true),
@@ -527,11 +551,25 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
         (await subscribe(recipient, "https://other.example")).status,
         403,
       );
+      const stale = await google("Recipient");
+      const revoked = (await subscribe(stale)).webSocket;
+      const signals = [];
+      revoked.addEventListener("message", (event) => signals.push(event.data));
+      const closed = new Promise((resolve) =>
+        revoked.addEventListener("close", (event) => resolve(event.code), {
+          once: true,
+        }),
+      );
+      revoked.accept();
+      assert.equal((await post("auth/sign-out", {}, stale)).status, 200);
       const live = (await subscribe(recipient)).webSocket;
       const updates = [];
       live.addEventListener("message", (event) => updates.push(event.data));
       live.accept();
       assert.equal((await send()).status, 200);
+      assert.equal(await closed, 4001);
+      assert.deepEqual(signals, []);
+      revoked.close();
       const inbox = async () => (await get("invitations", recipient)).json();
       const [first] = await inbox();
       assert.equal(first.board, id);
