@@ -1,16 +1,23 @@
 import { z } from "zod";
 
-export const boardInput = z.strictObject({
+import { boardIdPattern } from "../src/shared.ts";
+
+const boardOptions = z.strictObject({
   title: z
     .string()
     .trim()
     .min(1)
     .max(90)
     .regex(/^[^\p{Cc}]+$/u),
-  prompt: z.string().max(2000).optional(),
-  tasks: z.string().max(1500).optional(),
   temporary: z.boolean().optional(),
 });
+export const boardInput = z.union([
+  boardOptions.extend({ sourceId: z.string().regex(boardIdPattern) }),
+  boardOptions.extend({
+    prompt: z.string().max(2000).optional(),
+    tasks: z.string().max(1500).optional(),
+  }),
+]);
 export type BoardInput = z.infer<typeof boardInput>;
 const role = z.enum(["viewer", "editor"]);
 const id = z.string().regex(/^[\w-]{1,100}$/);

@@ -78,6 +78,19 @@ export class Room extends DurableObject<Env> {
         .map((row) => JSON.parse(row.value) as Shape),
     ));
   }
+  interviewClosed() {
+    return this.state()?.brief.closed ?? null;
+  }
+  exercise(owner: string) {
+    const s = this.state();
+    if (
+      !s?.brief.closed ||
+      s.board.expires <= Date.now() ||
+      !s.grants.some((g) => g.role === "host" && g.user === owner)
+    )
+      return null;
+    return { prompt: s.brief.prompt, tasks: s.brief.tasks };
+  }
   async initialize(
     board: Board,
     owner: Actor & { name: string },
@@ -151,6 +164,13 @@ export class Room extends DurableObject<Env> {
       );
       try {
         await db.batch([
+          ...(s.brief.closed
+            ? [
+                db
+                  .prepare("UPDATE boards SET closed=1 WHERE id=?")
+                  .bind(s.board.id),
+              ]
+            : []),
           db
             .prepare(
               "DELETE FROM board_members WHERE board_id=? AND user_id NOT IN (SELECT value FROM json_each(?))",

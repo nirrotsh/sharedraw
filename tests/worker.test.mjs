@@ -984,10 +984,27 @@ test("verified accounts, board permissions and room cleanup", async (t) => {
   assert.equal((await post(shortPath + "join", fresh, editor)).status, 200);
   assert.equal((await post(shortPath + "end", {}, owner)).status, 200);
   assert.deepEqual(await boards(editor), []);
+  assert.equal((await boards(owner))[0].closed, true);
+  // Simulate an interview ended before the dashboard tracked closure.
+  await db
+    .prepare("UPDATE boards SET closed=NULL WHERE id=?")
+    .bind(temporary.id)
+    .run();
+  assert.equal((await boards(owner))[0].closed, true);
+  assert.equal(
+    await db
+      .prepare("SELECT closed FROM boards WHERE id=?")
+      .bind(temporary.id)
+      .first("closed"),
+    1,
+  );
+  const copy = { title: "Next interview", sourceId: temporary.id };
+  assert.equal((await post("boards", copy, editor)).status, 404);
   // Keep the deletion job through expiry even if a room stays unavailable.
   const outage = origin + "/test-outage?id=" + temporary.id;
   assert.equal((await mf.dispatchFetch(outage + "&on")).status, 200);
   assert.equal((await post(shortPath + "delete", {}, owner)).status, 202);
+  assert.equal((await post("boards", copy, owner)).status, 404);
   await db
     .prepare("UPDATE boards SET expires=0 WHERE id=?")
     .bind(temporary.id)

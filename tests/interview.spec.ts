@@ -239,7 +239,7 @@ test("Gmail invitations survive sign-out and sign-in without reconnecting", asyn
   await page.getByRole("button", { name: "Share" }).click();
   await expect(page.getByLabel("Invite as")).toHaveValue("guest");
   page.once("dialog", (dialog) => dialog.accept());
-  await page.getByText("End interview").click();
+  await page.getByRole("button", { name: "End interview" }).click();
   await expect(page.getByLabel("Invite as")).toHaveCount(0);
   await page.goto(board.pathname + "?sharing=1");
   await ready(page, "owner");
@@ -385,11 +385,69 @@ test("host, editor and viewer share a persistent room", async ({
   await tab.close();
   await expect(editor.getByText("API server")).toHaveCount(0);
   host.once("dialog", (d) => d.accept());
-  await host.getByText("End interview").click();
+  await host.getByRole("button", { name: "End interview" }).click();
   await expect(viewer.getByRole("alert")).toBeVisible();
   await expect(editor.getByRole("alert")).toBeVisible();
   await editorContext.close();
   await viewer.close();
+});
+
+test("only an ended interview can supply a fresh exercise", async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByText("Use example").click();
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  const source = new URL(page.url());
+  const copy = page.getByRole("button", { name: "Duplicate" });
+  await expect(copy).toHaveCount(0);
+  const response = await page.request.post("/api/boards", {
+    headers: { Origin: source.origin },
+    data: { title: "Too early", sourceId: source.pathname.split("/")[2] },
+  });
+  expect(response.status()).toBe(404);
+  await page.getByLabel("Redirect flow").click();
+  await expect(page.getByLabel("Redirect flow")).toBeChecked();
+  await page.getByText("Database", { exact: true }).click();
+  await expect.poll(() => readScene(page)).toContain("Database");
+  await page.getByRole("button", { name: "Share" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "End interview" }).click();
+  await expect(copy).toBeVisible();
+  await page.getByTitle("Back to boards").click();
+  await expect(page.getByText("Interview ended")).toBeVisible();
+  await copy.click();
+  await expect(page.getByLabel("Board title")).toHaveValue("URL shortener");
+  await page.getByLabel("Board title").fill("Second interview");
+  await page.getByText("Create board").click();
+  await expect(page.locator(".title")).toHaveText("Second interview");
+  await ready(page, "owner");
+  expect(page.url()).not.toBe(source.href);
+  await expect(page.getByText(/Design a service that turns/)).toBeVisible();
+  for (const task of ["Redirect flow", "Unique short codes", "Expired links"]) {
+    await expect(page.getByLabel(task)).not.toBeChecked();
+  }
+  await expect(page.getByTitle("Start timer")).toBeEnabled();
+  await expect(page.locator(".timer")).toHaveText("00:00");
+  expect(await readScene(page)).toEqual([]);
+  await page.getByTitle("Back to boards").click();
+  const active = page.locator(".card").filter({ hasText: "Second interview" });
+  await expect(
+    active.getByRole("button", { name: "Duplicate" }),
+  ).toBeDisabled();
+  const end = active.getByRole("button", { name: "End interview" });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await end.click();
+  await expect(end).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await end.click();
+  await expect(end).toHaveCount(0);
+  await expect(active.getByRole("button", { name: "Duplicate" })).toBeEnabled();
+  await page.goto(source.href);
+  await ready(page, "owner");
+  await expect(copy).toBeVisible();
+  await expect(page.getByLabel("Redirect flow")).toBeChecked();
 });
 
 test("members cannot reuse invitations or manage other owners’ boards", async ({

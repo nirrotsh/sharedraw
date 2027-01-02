@@ -15,6 +15,7 @@ import {
   Check,
   Copy,
   Camera,
+  CircleStop,
   Download,
   Database,
   Server,
@@ -24,6 +25,7 @@ import {
   ChevronLeft,
   FileText,
 } from "lucide-react";
+import { Create } from "./Create";
 import { Dialog } from "./Dialog";
 import { Timer } from "./Timer";
 import { CoInterviewers, Invitations } from "./Invitations";
@@ -295,6 +297,8 @@ function Share({
       ))}
       <button
         className="danger"
+        title="End interview"
+        aria-label="End interview"
         onClick={async () => {
           if (confirm("End this interview and revoke all shared access?")) {
             try {
@@ -306,7 +310,7 @@ function Share({
           }
         }}
       >
-        End interview
+        <CircleStop />
       </button>
     </Dialog>
   );
@@ -326,6 +330,7 @@ export default function Room() {
         : null,
     ),
     [shots, setShots] = useState<Snapshot[]>([]),
+    [copying, setCopying] = useState(false),
     [formats, setFormats] = useState(false);
   const { info, peers, status, failure, sendPointer, warning, setWarning } =
     useRoom(editor);
@@ -508,6 +513,15 @@ export default function Room() {
         <button title="Export drawing" onClick={() => setFormats(true)}>
           <Download />
         </button>
+        {host && brief?.closed && (
+          <button
+            title="Duplicate"
+            aria-label="Duplicate"
+            onClick={() => setCopying(true)}
+          >
+            <Copy />
+          </button>
+        )}
         {canShare && (
           <button
             className="primary"
@@ -644,6 +658,11 @@ export default function Room() {
       </main>
       {canShare && share && (
         <Share initialGuest={share === "guest"} close={() => setShare(null)} />
+      )}
+      {copying && host && info?.brief.closed && (
+        <Dialog title="New board from exercise" close={() => setCopying(false)}>
+          <Create source={info.board} />
+        </Dialog>
       )}
       {formats && (
         <Dialog title="Export drawing" close={() => setFormats(false)}>

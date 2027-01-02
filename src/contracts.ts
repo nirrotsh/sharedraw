@@ -16,10 +16,8 @@ export type ApiFailure = { error: string; code?: BoardFailureCode };
 type Empty = Record<string, never>;
 export type CreateBoard = {
   title: string;
-  prompt?: string;
-  tasks?: string;
   temporary?: boolean;
-};
+} & ({ sourceId: string } | { prompt?: string; tasks?: string });
 export type Created = { id: string };
 export type Requests = {
   invitations: [];
@@ -71,6 +69,7 @@ export type ClaimResult = {
 export type BoardEntry = Omit<Board, "expires"> & {
   owner: string;
   role: "owner" | "editor" | "viewer";
+  closed: boolean | null;
   updated: number | null;
   expires: number | null;
 };

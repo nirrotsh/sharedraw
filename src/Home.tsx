@@ -1,84 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Layers, Plus, Trash2, Link2 } from "lucide-react";
+import { CircleStop, Copy, Layers, Plus, Trash2, Link2 } from "lucide-react";
 import { api, boardApi, type BoardEntry, type ClaimResult } from "./api";
 import { Join } from "./Join";
 import { Dialog } from "./Dialog";
-function Create() {
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState({ title: "", prompt: "", tasks: "" });
-  async function create(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      const { id } = await api("boards", {
-        ...draft,
-        temporary: new FormData(e.currentTarget).has("temporary"),
-      });
-      location.assign("/board/" + id);
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  }
-  return (
-    <form onSubmit={create}>
-      <button
-        type="button"
-        className="example"
-        onClick={() =>
-          setDraft({
-            title: "URL shortener",
-            prompt:
-              "Design a service that turns a long URL into a short link. Walk through a redirect when the cache is cold.",
-            tasks: "Redirect flow\nUnique short codes\nExpired links",
-          })
-        }
-      >
-        Use example
-      </button>
-      <label>
-        Board title
-        <input
-          required
-          maxLength={90}
-          value={draft.title}
-          placeholder="Design a rate limiter"
-          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-        />
-      </label>
-      <label>
-        Interview prompt <small>Optional</small>
-        <textarea
-          rows={3}
-          maxLength={2000}
-          value={draft.prompt}
-          onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-        />
-      </label>
-      <label>
-        Checklist <small>One topic per line, up to 12</small>
-        <textarea
-          rows={3}
-          maxLength={1500}
-          value={draft.tasks}
-          onChange={(e) => setDraft({ ...draft, tasks: e.target.value })}
-        />
-      </label>
-      <label>
-        <input type="checkbox" name="temporary" /> Automatically delete after
-        seven days
-      </label>
-      {error && <p role="alert">{error}</p>}
-      <button className="primary full" disabled={busy}>
-        Create board
-        <Plus />
-      </button>
-    </form>
-  );
-}
-
+import { Create } from "./Create";
 function Claim() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ClaimResult>();
@@ -146,6 +71,7 @@ const dialogs = {
 
 export function Home() {
   const [modal, setModal] = useState<keyof typeof dialogs>();
+  const [source, setSource] = useState<BoardEntry>();
   const [notice, setNotice] = useState("");
   const [boards, setBoards] = useState<BoardEntry[]>();
   const [error, setError] = useState("");
@@ -156,6 +82,25 @@ export function Home() {
       .catch((e) => setError(e.message));
   }
   useEffect(loadBoards, []);
+  async function endInterview(b: BoardEntry) {
+    if (
+      !confirm(
+        `End the interview on “${b.title}” and permanently revoke all shared access?`,
+      )
+    )
+      return;
+    setError("");
+    try {
+      await boardApi("end", {}, b.id);
+      setBoards((items) =>
+        items?.map((item) =>
+          item.id === b.id ? { ...item, closed: true } : item,
+        ),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   async function remove(b: BoardEntry) {
     if (
       !confirm(
@@ -196,7 +141,9 @@ export function Home() {
                 <span className="badge">
                   <Layers />
                 </span>
-                <span className="role-label">{b.role}</span>
+                <span className="role-label">
+                  {b.closed ? "Interview ended" : b.role}
+                </span>
               </span>
               <h3>{b.title}</h3>
               <small>
@@ -208,13 +155,39 @@ export function Home() {
               )}
             </a>
             {owned && (
-              <button
-                className="danger"
-                aria-label={"Delete " + b.title}
-                onClick={() => remove(b)}
-              >
-                <Trash2 />
-              </button>
+              <div className="board-actions">
+                {b.closed === false && (
+                  <button
+                    title="End interview"
+                    aria-label={"End interview on " + b.title}
+                    onClick={() => endInterview(b)}
+                  >
+                    <CircleStop />
+                  </button>
+                )}
+                <button
+                  title={
+                    b.closed
+                      ? "Duplicate"
+                      : b.closed === false
+                        ? "End interview to duplicate"
+                        : "Interview status unavailable"
+                  }
+                  aria-label={"Duplicate " + b.title}
+                  disabled={!b.closed}
+                  onClick={() => setSource(b)}
+                >
+                  <Copy />
+                </button>
+                <button
+                  className="danger"
+                  title="Delete"
+                  aria-label={"Delete " + b.title}
+                  onClick={() => remove(b)}
+                >
+                  <Trash2 />
+                </button>
+              </div>
             )}
           </article>
         ))}
@@ -256,6 +229,11 @@ export function Home() {
           Claim existing boards
         </button>
       </footer>
+      {source && (
+        <Dialog title="Duplicate board" close={() => setSource(undefined)}>
+          <Create source={source} />
+        </Dialog>
+      )}
       {Form && modal && (
         <Dialog title={modal} close={() => setModal(undefined)}>
           <Form />
