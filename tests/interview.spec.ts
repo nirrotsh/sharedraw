@@ -442,7 +442,50 @@ test("host, editor and viewer share a persistent room", async ({
   await viewer.close();
 });
 
-test("only an ended interview can supply a fresh exercise", async ({
+test("an owner can reuse a live drawing without changing the template", async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByText("Eurovision example").click();
+  await page.getByText("Create board").click();
+  await ready(page, "owner");
+  const original = page.url();
+  await page.getByLabel("Identify bottlenecks").click();
+  await expect(page.getByLabel("Identify bottlenecks")).toBeChecked();
+  await page.getByText("Database", { exact: true }).click();
+  await expect.poll(() => readScene(page)).toContain("Database");
+  const drawing = await readScene(page);
+  expect(drawing).toEqual(
+    expect.arrayContaining([
+      "Mobile app",
+      "Cloud",
+      "Java server",
+      "MySQL",
+      "country_code",
+      "votes",
+    ]),
+  );
+  expect(drawing.filter((x) => x === "arrow")).toHaveLength(3);
+  await page.getByTitle("Back to boards").click();
+  await page.getByRole("button", { name: "Use as template" }).click();
+  await page.getByLabel("Board title").fill("Interview 1");
+  await page.getByText("Create board").click();
+  await expect(page.locator(".title")).toHaveText("Interview 1");
+  await ready(page, "owner");
+  expect(page.url()).not.toBe(original);
+  await expect(page.getByText(/300 million people/)).toBeVisible();
+  await expect(page.getByLabel("Identify bottlenecks")).not.toBeChecked();
+  await expect(page.locator(".timer")).toHaveText("00:00");
+  expect(await readScene(page)).toEqual(drawing);
+  await page.getByText("API server", { exact: true }).click();
+  await expect.poll(() => readScene(page)).toContain("API server");
+  await page.goto(original);
+  await ready(page, "owner");
+  expect(await readScene(page)).toEqual(drawing);
+  await expect(page.getByLabel("Identify bottlenecks")).toBeChecked();
+});
+
+test("only an ended interview can supply a blank exercise", async ({
   page,
 }) => {
   await login(page);

@@ -71,7 +71,10 @@ const dialogs = {
 
 export function Home() {
   const [modal, setModal] = useState<keyof typeof dialogs>();
-  const [source, setSource] = useState<BoardEntry>();
+  const [source, setSource] = useState<{
+    board: BoardEntry;
+    includeDrawing: boolean;
+  }>();
   const [notice, setNotice] = useState("");
   const [boards, setBoards] = useState<BoardEntry[]>();
   const [error, setError] = useState("");
@@ -155,6 +158,14 @@ export function Home() {
               )}
             </a>
             {owned && (
+              <button
+                className="use-template"
+                onClick={() => setSource({ board: b, includeDrawing: true })}
+              >
+                <Layers /> Use as template
+              </button>
+            )}
+            {owned && (
               <div className="board-actions">
                 {b.closed === false && (
                   <button
@@ -175,7 +186,7 @@ export function Home() {
                   }
                   aria-label={"Duplicate " + b.title}
                   disabled={!b.closed}
-                  onClick={() => setSource(b)}
+                  onClick={() => setSource({ board: b, includeDrawing: false })}
                 >
                   <Copy />
                 </button>
@@ -230,8 +241,18 @@ export function Home() {
         </button>
       </footer>
       {source && (
-        <Dialog title="Duplicate board" close={() => setSource(undefined)}>
-          <Create source={source} />
+        <Dialog
+          title={
+            source.includeDrawing
+              ? "New board from template"
+              : "Duplicate board"
+          }
+          close={() => setSource(undefined)}
+        >
+          <Create
+            source={source.board}
+            includeDrawing={source.includeDrawing}
+          />
         </Dialog>
       )}
       {Form && modal && (

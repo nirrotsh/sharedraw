@@ -3,11 +3,18 @@ import { Plus } from "lucide-react";
 import { api } from "./api";
 import type { Board } from "./shared";
 
-export function Create({ source }: { source?: Pick<Board, "id" | "title"> }) {
+export function Create({
+  source,
+  includeDrawing = false,
+}: {
+  source?: Pick<Board, "id" | "title">;
+  includeDrawing?: boolean;
+}) {
+  const [voting, setVoting] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState({
-    title: source?.title ?? "",
+    title: includeDrawing ? "" : (source?.title ?? ""),
     prompt: "",
     tasks: "",
   });
@@ -17,7 +24,12 @@ export function Create({ source }: { source?: Pick<Board, "id" | "title"> }) {
     setBusy(true);
     try {
       const { id } = await api("boards", {
-        ...(source ? { sourceId: source.id, title: draft.title } : draft),
+        ...(source
+          ? { sourceId: source.id, includeDrawing, title: draft.title }
+          : {
+              ...draft,
+              drawing: voting ? ("eurovision" as const) : undefined,
+            }),
         temporary: new FormData(e.currentTarget).has("temporary"),
       });
       location.assign("/board/" + id);
@@ -30,24 +42,63 @@ export function Create({ source }: { source?: Pick<Board, "id" | "title"> }) {
     <form onSubmit={create}>
       {source ? (
         <p>
-          Reuse the prompt and checklist on a blank board with a fresh timer.
-          Access and snapshots won’t be copied.
+          {includeDrawing ? (
+            <>
+              Copy the current drawing, prompt and checklist from{" "}
+              <strong>{source.title}</strong>. Edits to the new board won’t
+              change the original.
+            </>
+          ) : (
+            "Reuse the prompt and checklist on a blank board."
+          )}{" "}
+          The timer and checklist reset. Access and snapshots won’t be copied.
         </p>
       ) : (
-        <button
-          type="button"
-          className="example"
-          onClick={() =>
-            setDraft({
-              title: "URL shortener",
-              prompt:
-                "Design a service that turns a long URL into a short link. Walk through a redirect when the cache is cold.",
-              tasks: "Redirect flow\nUnique short codes\nExpired links",
-            })
-          }
-        >
-          Use example
-        </button>
+        <div className="examples">
+          <button
+            type="button"
+            className="example"
+            onClick={() => {
+              setVoting(false);
+              setDraft({
+                title: "URL shortener",
+                prompt:
+                  "Design a service that turns a long URL into a short link. Walk through a redirect when the cache is cold.",
+                tasks: "Redirect flow\nUnique short codes\nExpired links",
+              });
+            }}
+          >
+            Use example · URL shortener
+          </button>
+          <button
+            type="button"
+            className="example"
+            onClick={() => {
+              setVoting(true);
+              setDraft({
+                title: "Eurovision voting",
+                prompt:
+                  "A mobile app sends each vote to a Java server, which increments the vote count for a country in MySQL. The system breaks when 300 million people try to vote within a few minutes. What goes wrong? Redesign it to count votes accurately under that load.",
+                tasks:
+                  "Identify bottlenecks\nDesign for peak traffic\nVerify vote totals",
+              });
+            }}
+          >
+            Eurovision example
+          </button>
+        </div>
+      )}
+      {voting && (
+        <p>
+          Includes an editable drawing of the voting system.{" "}
+          <button
+            type="button"
+            className="example"
+            onClick={() => setVoting(false)}
+          >
+            Remove drawing
+          </button>
+        </p>
       )}
       <label>
         Board title

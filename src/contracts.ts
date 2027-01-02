@@ -17,7 +17,10 @@ type Empty = Record<string, never>;
 export type CreateBoard = {
   title: string;
   temporary?: boolean;
-} & ({ sourceId: string } | { prompt?: string; tasks?: string });
+} & (
+  | { sourceId: string; includeDrawing?: boolean }
+  | { prompt?: string; tasks?: string; drawing?: "eurovision" }
+);
 export type Created = { id: string };
 export type Requests = {
   invitations: [];
