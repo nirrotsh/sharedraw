@@ -78,7 +78,8 @@ Apply the D1 migrations (including `0008_invites.sql` and `0009_invitation_expir
 
 Use a Gmail or Google Workspace mailbox, including a Workspace primary address on a personal domain. Alternate sender aliases are unsupported. If Gmail delivery fails, the invitation remains pending. Check permissions and resend or remove access. Guest links require no Gmail authorization.
 6. To remove someone, open **Share** and choose the trash icon next to their name under **Board access**. This disconnects them immediately or cancels a pending invitation. Only the owner can remove access, and the owner cannot be removed.
-7. Draw together and check off topics. The owner can run the timer, save snapshots and manage access. **End interview** permanently closes sharing and removes all participants except the owner. Deleting a board from **My boards** also erases its snapshots.
+7. Draw together and check off topics. The owner can run the timer, save snapshots and manage access. The **End interview** stop icon on **My boards** or in **Share** permanently closes sharing and removes all participants except the owner. Deleting a board from **My boards** also erases its snapshots.
+8. To reuse an exercise, select the **Duplicate** icon (overlapping squares) on an ended interview in **My boards** or from inside the board. You can rename the new board and choose its expiry. It keeps the prompt and checklist topics and starts with a blank canvas, unchecked topics, a reset timer and no snapshots or participants.
 
 Local storage lives under `.wrangler/local`. Keep the demo on loopback and restart the command after changing browser code or credentials.
 

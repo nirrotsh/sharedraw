@@ -16,6 +16,8 @@ test("board fields respect UI limits without coercing values", () => {
     }).success,
   );
   for (const body of [
+    { title: "ok", sourceId: "invalid" },
+    { title: "ok", sourceId: crypto.randomUUID(), prompt: "override" },
     { title: " " },
     { title: "x".repeat(91) },
     { title: "ok", temporary: 1 },

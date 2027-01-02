@@ -25,7 +25,7 @@ type Owner = { id: string; name: string; until: number };
 
 export async function listBoards(env: Env, userId: string) {
   const { results } = await env.DB.prepare(
-    `SELECT b.id,b.title,b.created,b.updated_at AS updated,
+    `SELECT b.id,b.title,b.created,b.closed,b.updated_at AS updated,
         NULLIF(b.expires,?) AS expires,u.name AS owner,
         CASE WHEN b.owner=? THEN 'owner' ELSE m.role END AS role
         FROM boards b JOIN user u ON u.id=b.owner
@@ -34,8 +34,40 @@ export async function listBoards(env: Env, userId: string) {
         ORDER BY COALESCE(m.last_opened_at,b.updated_at) DESC`,
   )
     .bind(Number.MAX_SAFE_INTEGER, userId, userId, Date.now(), userId, userId)
-    .all<BoardEntry>();
-  return Response.json(results);
+    .all<Omit<BoardEntry, "closed"> & { closed: number | null }>();
+
+  // Older boards only recorded closure in the room. Cache each successful
+  // lookup once, without overwriting an interview that ended during the read.
+  const legacy = results.filter((b) => b.role === "owner" && b.closed === null);
+  for (let i = 0; i < legacy.length; i += batchSize) {
+    const batch = legacy.slice(i, i + batchSize);
+    await Promise.allSettled(
+      batch.map(async (b) => {
+        const closed = await env.ROOMS.getByName(b.id).interviewClosed();
+        if (closed !== null) b.closed = Number(closed);
+      }),
+    );
+    const updates = batch
+      .filter((b) => b.closed !== null)
+      .map((b) =>
+        env.DB.prepare(
+          "UPDATE boards SET closed=? WHERE id=? AND closed IS NULL",
+        ).bind(b.closed, b.id),
+      );
+    if (updates.length)
+      await env.DB.batch(updates).catch(() =>
+        console.warn("Interview status cache unavailable"),
+      );
+  }
+  return Response.json(
+    results.map(
+      (b) =>
+        ({
+          ...b,
+          closed: b.closed === null ? null : Boolean(b.closed),
+        }) satisfies BoardEntry,
+    ),
+  );
 }
 
 export async function recordVisit(env: Env, id: string, userId: string) {
@@ -57,9 +89,29 @@ export async function createBoard(env: Env, actor: Owner, body: BoardInput) {
     expires =
       body.temporary === true ? created + 7 * day : Number.MAX_SAFE_INTEGER;
   try {
+    let exercise;
+    if ("sourceId" in body) {
+      const source = await env.DB.prepare(
+        "SELECT id FROM boards WHERE id=? AND owner=? AND lifecycle='active' AND expires>?",
+      )
+        .bind(body.sourceId, actor.id, created)
+        .first<string>("id");
+      if (!source) return boardFailure("unavailable");
+      exercise = await env.ROOMS.getByName(source).exercise(actor.id);
+      if (!exercise) return boardFailure("unavailable");
+    } else {
+      exercise = {
+        prompt: body.prompt ?? "",
+        tasks: (body.tasks ?? "")
+          .split("\n")
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 12),
+      };
+    }
     const inserted = await env.DB.prepare(
-      `INSERT INTO boards(id,owner,title,created,expires,updated_at,lifecycle)
-      SELECT ?,?,?,?,?,?,'creating' WHERE (SELECT COUNT(*) FROM boards WHERE owner=? AND expires>? AND lifecycle!='deleting')<100`,
+      `INSERT INTO boards(id,owner,title,created,expires,updated_at,lifecycle,closed)
+      SELECT ?,?,?,?,?,?,'creating',0 WHERE (SELECT COUNT(*) FROM boards WHERE owner=? AND expires>? AND lifecycle!='deleting')<100`,
     )
       .bind(id, actor.id, title, created, expires, created, actor.id, created)
       .run();
@@ -67,12 +119,8 @@ export async function createBoard(env: Env, actor: Owner, body: BoardInput) {
     await env.ROOMS.getByName(id).initialize(
       { id, title, created, expires },
       actor,
-      body.prompt ?? "",
-      (body.tasks ?? "")
-        .split("\n")
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .slice(0, 12),
+      exercise.prompt,
+      exercise.tasks,
     );
     const ready = await env.DB.prepare(
       "UPDATE boards SET lifecycle='active' WHERE id=? AND lifecycle='creating'",

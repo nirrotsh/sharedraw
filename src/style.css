@@ -282,6 +282,8 @@
     gap: 16px;
   }
   .board-grid article {
+    display: flex;
+    flex-direction: column;
     position: relative;
     padding: 0;
   }
@@ -290,15 +292,33 @@
   }
   .board-grid article a {
     display: block;
-    height: 100%;
+    flex: 1;
     padding: 22px;
     color: inherit;
     overflow-wrap: anywhere;
   }
-  .board-grid article button {
+  .board-grid article:has(.board-actions) .row {
+    padding-right: 76px;
+  }
+  .board-grid article:has(.board-actions button:disabled) .row {
+    padding-right: 114px;
+  }
+  .board-grid .badge {
+    flex-shrink: 0;
+  }
+  .board-actions {
     position: absolute;
     right: 12px;
-    top: 24px;
+    top: 23px;
+    display: flex;
+    color: var(--green);
+  }
+  .board-actions button {
+    padding: 8px;
+  }
+  .board-actions button:disabled {
+    color: var(--muted);
+    opacity: 0.4;
   }
   .role-label {
     color: var(--muted);
