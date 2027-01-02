@@ -1,0 +1,1 @@
+{"cold":{"pointers":{"reads":1,"writes":0},"patch":{"reads":1,"writes":2},"replay":{"reads":0,"writes":0}},"warm":{"pointers":{"reads":0,"writes":0},"patch":{"reads":0,"writes":2},"replay":{"reads":0,"writes":0}},"after flush":{"pointers":{"reads":1,"writes":0},"patch":{"reads":0,"writes":2},"replay":{"reads":0,"writes":0}}}
