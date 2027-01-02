@@ -31,7 +31,13 @@
     },
   ],
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }],
+    "bindings": [
+      { "name": "INBOXES", "class_name": "Inbox" },
+      { "name": "ROOMS", "class_name": "Room" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Inbox"] },
+  ],
 }

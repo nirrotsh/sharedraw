@@ -16,12 +16,14 @@ import { sweepDirectory } from "./expiry";
 import { sharing, mail, decision, hosted } from "./invitations";
 import { Room } from "./room";
 import { boardIdPattern } from "../src/shared";
-export { Room };
+import { Inbox } from "./inbox";
+export { Room, Inbox };
 export interface Env {
   AUTH_LIMIT: RateLimit;
   BOARD_LIMIT: RateLimit;
   ASSETS: Fetcher;
   DB: D1Database;
+  INBOXES: DurableObjectNamespace<Inbox>;
   ROOMS: DurableObjectNamespace<Room>;
   APP_ORIGIN: string;
   BETTER_AUTH_SECRET: string;
@@ -135,6 +137,24 @@ async function route(
     }
   }
   if (user && session) {
+    if (!post && path === "/api/invitations/live") {
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+        return failure("Missing upgrade", 426);
+      if (!(await hosted(env, user))) {
+        // Key-only accounts have no inbox. Stop reconnects for this page.
+        const [client, socket] = Object.values(new WebSocketPair());
+        socket.accept();
+        socket.close(4003, "Use email key");
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      return env.INBOXES.getByName(user.email).fetch("https://inbox/live", {
+        headers: {
+          Upgrade: "websocket",
+          "X-Session": session.session.id,
+          "X-Until": String(session.session.expiresAt.getTime()),
+        },
+      });
+    }
     const actor = {
       id: user.id,
       name,

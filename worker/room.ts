@@ -142,10 +142,22 @@ export class Room extends DurableObject<Env> {
   async erase() {
     const s = this.state();
     if (!s) return;
+    // The directory already marks this board as deleting.
+    const now = Date.now();
+    for (const grant of s.grants)
+      if (grant.email && !grant.user && active(grant, now))
+        this.notifyInbox(grant.email);
     s.board.expires = 0;
     this.save(s);
     await this.ctx.storage.setAlarm(Date.now());
     await this.alarm();
+  }
+  private notifyInbox(email: string) {
+    this.ctx.waitUntil(
+      this.env.INBOXES.getByName(email)
+        .changed()
+        .catch(() => console.warn("Inbox notification failed")),
+    );
   }
   // The room is authoritative. Persist the retry flag alongside access changes
   // so a D1 outage cannot restore a revoked grant or lose a successful join.
@@ -163,7 +175,19 @@ export class Room extends DurableObject<Env> {
         (g) => g.user && !g.guestHours && g.role !== "host",
       );
       try {
-        await db.batch([
+        const pending = s.grants.filter(
+          (g) => g.email && !g.user && active(g, now),
+        );
+        const batch = await db.batch<{
+          id: string;
+          email: string;
+          role: string;
+        }>([
+          db
+            .prepare(
+              "DELETE FROM invitations WHERE board=? RETURNING id,email,role",
+            )
+            .bind(s.board.id),
           ...(s.brief.closed
             ? [
                 db
@@ -176,14 +200,11 @@ export class Room extends DurableObject<Env> {
               "DELETE FROM board_members WHERE board_id=? AND user_id NOT IN (SELECT value FROM json_each(?))",
             )
             .bind(s.board.id, JSON.stringify(members.map((g) => g.user))),
-          db.prepare("DELETE FROM invitations WHERE board=?").bind(s.board.id),
-          ...s.grants
-            .filter((g) => g.email && !g.user && active(g, now))
-            .map((g) =>
-              db
-                .prepare("INSERT INTO invitations VALUES(?,?,?,?,?)")
-                .bind(g.id, s.board.id, g.email!, g.role, g.expires!),
-            ),
+          ...pending.map((g) =>
+            db
+              .prepare("INSERT INTO invitations VALUES(?,?,?,?,?)")
+              .bind(g.id, s.board.id, g.email!, g.role, g.expires!),
+          ),
           ...members.map((g) =>
             db
               .prepare(
@@ -193,6 +214,15 @@ export class Room extends DurableObject<Env> {
               .bind(s.board.id, g.user, g.role, now, now),
           ),
         ]);
+        const changed = new Set<string>();
+        const previous = batch[0].results;
+        for (const old of previous)
+          if (!pending.some((g) => g.id === old.id && g.role === old.role))
+            changed.add(old.email);
+        for (const grant of pending)
+          if (!previous.some((old) => old.id === grant.id))
+            changed.add(grant.email!);
+        for (const email of changed) this.notifyInbox(email);
         delete s.directoryPending;
         this.save(s);
       } catch {

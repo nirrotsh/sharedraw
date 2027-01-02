@@ -5,7 +5,9 @@ test("paused rendering catches up to the latest edit on resume", async ({
   page,
   receiver,
 }) => {
-  const socket = receiver.waitForEvent("websocket");
+  const socket = receiver.waitForEvent("websocket", (ws) =>
+    ws.url().includes("/api/boards/"),
+  );
   await receiver.reload();
   const peer = await socket;
   await expect(receiver.locator(".status")).toHaveText("Live");

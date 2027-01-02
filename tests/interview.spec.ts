@@ -55,9 +55,28 @@ test("pending invitations leave owner controls accessible on desktop and mobile"
     await page.getByTitle("Toggle interview panel").click({ trial: true });
   }
 });
-test("a delayed inbox poll cannot restore a declined invitation", async ({
+test("an idle inbox stays connected without polling", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/invitations")) reads++;
+  });
+  const connected = page.waitForEvent("websocket", (socket) =>
+    socket.url().endsWith("/api/invitations/live"),
+  );
+  await login(page);
+  const socket = await connected;
+  await expect.poll(() => reads).toBe(1);
+  const pong = socket.waitForEvent("framereceived");
+  await page.clock.fastForward(31000);
+  expect((await pong).payload).toBe('{"type":"pong"}');
+  expect(reads).toBe(1);
+});
+
+test("a delayed inbox refresh cannot restore a declined invitation", async ({
   page,
 }) => {
+  await page.clock.install();
   await login(page);
   await page.keyboard.press("Escape");
   const invitation = {
@@ -66,9 +85,19 @@ test("a delayed inbox poll cannot restore a declined invitation", async ({
     sender: "Alex",
     role: "editor",
   };
-  await page.route("**/api/invitations", (route) =>
-    route.fulfill({ json: [invitation] }),
-  );
+  const next = {
+    ...invitation,
+    id: crypto.randomUUID(),
+    sender: "Taylor",
+    expiresInMs: 2000,
+  };
+  let reads = 0;
+  await page.route("**/api/invitations", (route) => {
+    reads++;
+    return route.fulfill({
+      json: reads === 1 ? [invitation] : reads === 2 ? [next] : [],
+    });
+  });
   await page.route("**/respond", (route) =>
     route.fulfill({ json: { ok: true } }),
   );
@@ -79,25 +108,47 @@ test("a delayed inbox poll cannot restore a declined invitation", async ({
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/api/invitations", async (route) => {
-    await gate;
-    await route.fulfill({ json: [invitation] });
-  });
+  await page.route(
+    "**/api/invitations",
+    async (route) => {
+      await gate;
+      await route.fulfill({ json: [invitation] });
+    },
+    { times: 1 },
+  );
   const started = page.waitForRequest("**/api/invitations");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await started;
   await decline.click();
   await expect(decline).toHaveCount(0);
-  const received = page.waitForResponse("**/api/invitations");
   release();
-  await (await received).finished();
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
+  await expect(page.getByText(/Taylor invited you/)).toBeVisible();
+  await expect(page.getByText(/Alex invited you/)).toHaveCount(0);
+  await page.clock.fastForward(2100);
   await expect(decline).toHaveCount(0);
+});
+
+test("an unauthorized inbox stops retries and focus refreshes", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await login(page);
+  let reads = 0;
+  await page.route("**/api/invitations", (route) => {
+    reads++;
+    return route.fulfill({ status: 401, json: { error: "Sign in first." } });
+  });
+  await page.route("**/member", (route) =>
+    route.fulfill({ json: { member: false } }),
+  );
+  await page.goto(
+    "/board/" + crypto.randomUUID() + "?invitation=" + crypto.randomUUID(),
+  );
+  await expect(page.getByText(/Reload and sign in/)).toBeVisible();
+  await page.clock.fastForward(65000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForLoadState("networkidle");
+  expect(reads).toBe(1);
 });
 
 test("resend locks pending controls until the replacement ID is loaded", async ({
@@ -181,7 +232,6 @@ test("Gmail invitations survive sign-out and sign-in without reconnecting", asyn
   await page.getByLabel("Email address").fill(person.email);
   await page.getByText("Send invite").click();
   await expect(page.getByText(/Invitation sent to/)).toBeVisible();
-  await colleague.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(colleague.getByLabel("Dismiss invitation")).toBeVisible();
   await colleague.getByTitle("Sign out").click({ trial: true });
   await colleague.getByLabel("Dismiss invitation").click();
@@ -557,7 +607,7 @@ test("a lost acknowledgement reconnects even with a valid lease, and a rejected 
     window.WebSocket = class extends Native {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols);
-        if (!String(url).endsWith("/live")) return;
+        if (!String(url).includes("/api/boards/")) return;
         this.addEventListener("message", (event) => {
           const data = JSON.parse(event.data);
           if (data.type === "init") {
@@ -663,6 +713,7 @@ test("a viewer detects a silent connection and rejoins the latest scene", async 
     window.WebSocket = class extends Native {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols);
+        if (!String(url).includes("/api/boards/")) return;
         let silent = false;
         this.addEventListener("message", (event) => {
           const data = JSON.parse(event.data);
@@ -714,7 +765,7 @@ test("a rejected session renewal stops reconnecting while an expired socket is r
   let connections = 0,
     renewals = 0;
   page.on("websocket", (ws) => {
-    if (ws.url().endsWith("/live")) connections++;
+    if (ws.url().includes("/api/boards/")) connections++;
   });
   await page.route("**/renew", (route) =>
     route.fulfill({
